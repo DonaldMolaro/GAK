@@ -11,6 +11,9 @@
 #include <iostream>
 #include <sstream>
 #include <string>
+#include <thread>
+#include <exception>
+#include <atomic>
 
 #include <genetic.hh>
 
@@ -88,6 +91,8 @@ struct CliOptions
   int tuning = 0;
   bool restartsProvided = false;
   int restarts = 0;
+  bool threadsProvided = false;
+  int threads = 0;
   bool samplesProvided = false;
   int samples = 0;
   bool selectionProvided = false;
@@ -165,7 +170,7 @@ void printF6Input()
   printSectionHeading("Problem input:");
   printLabeledLine("problem", "F6 objective");
   printLabeledLine("encoding", "22 bits for X, 22 bits for Y");
-  printLabeledLine("scaling", "decoded / 1000, then shift by -100");
+  printLabeledLine("scaling", "each axis mapped linearly onto [-100, 100]");
   std::cout << '\n';
   finishInputSection();
 }
@@ -580,52 +585,66 @@ Population::Settings make_timetable_options()
 void usage(std::ostream& out)
 {
   out << "Usage:\n";
-  out << "  GA MODE [options]\n\n";
+  out << "  GA MODE [options]\n";
+  out << "  GA --help\n\n";
   out << "Modes:\n";
-  out << "  D   Dome Function\n";
-  out << "  6   F6 Function\n";
-  out << "  A   Alphabet\n";
-  out << "  S   Spell\n";
-  out << "  T   Traveling Salesman\n";
-  out << "  Q   8 Queens\n";
+  out << "  D   Dome function minimization (binary chromosome)\n";
+  out << "  6   F6 function minimization (binary chromosome)\n";
+  out << "  A   Alphabet: sort the 26 letters\n";
+  out << "  S   Spell a target word (variable-length chromosome)\n";
+  out << "  T   Traveling salesman: shortest path through the listed cities\n";
+  out << "  Q   8 queens\n";
   out << "  K   Knapsack\n";
   out << "  B   2D bin packing / guillotine cutting stock\n";
-  out << "  P   Quadratic assignment (built-in instance or --data QAPLIB file)\n";
-  out << "  L   Latin Square\n";
-  out << "  G   Graph Coloring\n";
-  out << "  M   Timetable\n";
-  out << "  U   Sudoku\n";
-  out << "  C   Sudoku+\n";
-  out << "  R   Symbolic regression on a CSV (requires --data)\n\n";
-  out << "Options:\n";
-  out << "  --seed N          Use a fixed random seed\n";
-  out << "  --population N    Override population size\n";
-  out << "  --trials N        Override trial/evaluation budget\n";
-  out << "  --mutation R      Override mutation rate\n";
-  out << "  --crossover R     Override crossover rate\n";
+  out << "  P   Quadratic assignment (generated grid or --data QAPLIB file)\n";
+  out << "  L   Latin square\n";
+  out << "  G   Graph coloring\n";
+  out << "  M   Timetable scheduling\n";
+  out << "  U   Sudoku with the generic operators\n";
+  out << "  C   Sudoku with constraint-aware operators\n";
+  out << "  R   Symbolic regression: find a formula for a CSV of measurements (needs --data)\n\n";
+  out << "Every option except --show-settings and --help takes a value.\n\n";
+  out << "GA options (every mode):\n";
+  out << "  --seed N          Fixed random seed; the same seed repeats the run exactly\n";
+  out << "  --population N    Population size\n";
+  out << "  --trials N        Evaluation budget (per restart in mode R)\n";
+  out << "  --mutation R      Mutation rate per gene, 0 to 1\n";
+  out << "  --crossover R     Crossover rate, 0 to 1\n";
   out << "  --selection S     Parent selection: roulette, random or tournament\n";
   out << "  --tournament N    Tournament size (implies --selection tournament)\n";
-  out << "  --grid N          Override TSP grid size\n";
-  out << "  --data P          CSV of measured points for mode R (header row, numeric values)\n";
-  out << "                    Or a QAPLIB-format matrix file for mode P\n";
-  out << "  --local-search N  Mode P: maximum swap probes per child (0 = plain GA, default)\n";
-  out << "  --qap-target N    Mode P: stop at cost <= N; loaded data has no target by default\n";
-  out << "  --facilities N    Mode P: generated grid instance size (default 36, range 2..2048)\n";
-  out << "  --instance-seed N Mode P: seed for generated problem data (default 42)\n";
-  out << "  --target NAME     Output column for mode R (default: the last column)\n";
-  out << "  --holdout R       Share of rows held out for testing in mode R (default 0.25)\n";
-  out << "  --folds N         Cross-validation folds for choosing the final formula in mode R\n";
+  out << "  --grid N          Mode T: cities are placed at coordinates 0 to N-1\n\n";
+  out << "Quadratic assignment (mode P):\n";
+  out << "  --data P          Load a QAPLIB-format matrix file instead of generating a problem\n";
+  out << "  --local-search N  Maximum swap probes per child (0 = plain GA, default)\n";
+  out << "  --qap-target N    Stop at cost <= N; loaded data has no target by default\n";
+  out << "  --facilities N    Generated grid size (default 36, range 2..2048)\n";
+  out << "  --instance-seed N Seed for generated problem data (default 42)\n\n";
+  out << "Symbolic regression (mode R):\n";
+  out << "  --data P          CSV with a header row and numeric values (required)\n";
+  out << "  --target NAME     Column to predict (default: the last column)\n";
+  out << "  --holdout R       Share of rows held out for testing (default 0.25)\n";
+  out << "  --folds N         Cross-validation folds for choosing the final formula\n";
   out << "                    (default 5; 0 reports the GA's best training fit instead)\n";
   out << "  --cv-se R         Choose the smallest formula within R standard errors of the best\n";
   out << "                    cross-validated error (default 1; lower favours richer formulas)\n";
-  out << "  --restarts N      Independent runs in mode R; the best training fit is reported (default 4)\n";
-  out << "  --tuning N        Constant-tuning evaluations per formula in mode R (default 40, 0 = off)\n";
-  out << "  --report-json P   Write a structured JSON run report to path P\n";
-  out << "  --samples N       Population members sampled per generation in reports, at evenly\n";
-  out << "                    spaced fitness ranks (default 6 for mode R, 0 otherwise)\n";
-  out << "  --report-csv P    Write per-generation CSV progress to path P\n";
+  out << "  --restarts N      Independent runs; the best training fit is reported (default 4)\n";
+  out << "  --threads N       Restarts run at once (default: one per CPU core); results are\n";
+  out << "                    the same for any value\n";
+  out << "  --tuning N        Constant-tuning evaluations per formula (default 40, 0 = off)\n\n";
+  out << "Reports:\n";
+  out << "  --report-json P   Write a JSON run report to P (open it in viewer.html)\n";
+  out << "  --report-csv P    Write per-generation progress as CSV to P\n";
+  out << "  --samples N       Population members recorded per generation in reports, at evenly\n";
+  out << "                    spaced fitness ranks (default 6 in mode R, 0 otherwise)\n";
   out << "  --show-settings   Print the resolved settings report before the final summary\n";
-  out << "  --help            Show this help\n";
+  out << "  --help            Show this help\n\n";
+  out << "Environment:\n";
+  out << "  GAK_VERBOSE       Set to any value to print every generation's progress (it is also\n";
+  out << "                    printed whenever a report is written)\n\n";
+  out << "Examples:\n";
+  out << "  GA K --seed 1\n";
+  out << "  GA T --seed 1 --grid 200 --report-json /tmp/tsp.json\n";
+  out << "  GA R --data data/pendulum.csv --seed 1\n";
 }
 
 // Strict parsers: the whole string must be a number in range. Empty
@@ -783,6 +802,11 @@ bool parseCliOptions(int argc, char* argv[], CliOptions& options)
     {
       options.restartsProvided = parsePositiveInt(value, options.restarts);
       if (!options.restartsProvided) return reportInvalidValue(arg, value, "a positive integer");
+    }
+    else if (arg == "--threads")
+    {
+      options.threadsProvided = parsePositiveInt(value, options.threads);
+      if (!options.threadsProvided) return reportInvalidValue(arg, value, "a positive integer");
     }
     else if (arg == "--samples")
     {
@@ -974,30 +998,75 @@ int runRegression(SymbolicRegression& regression, const Population::Settings& ba
   printLabeledLine("restarts", restarts);
   std::cout << '\n';
 
-  std::unique_ptr<Population> best;
-  Population::RunResult bestResult;
-  double bestFitness = 0.0;
+  // Each restart gets its own copy of the problem (whose archive of the best
+  // formula of each size is the only state evaluation changes) and its own
+  // seeded population, so restarts can run on separate threads. Afterwards
+  // the restarts are reported, compared and their archives merged in restart
+  // order, which gives exactly the result of running them one by one.
+  struct Restart
+  {
+    std::unique_ptr<SymbolicRegression> problem;
+    std::unique_ptr<Population> population;
+    Population::RunResult result;
+    std::exception_ptr error;
+  };
   const unsigned int baseSeed = baseSettings.useFixedRandomSeed ? baseSettings.randomSeed
                                                                 : std::random_device{}();
+  std::vector<Restart> runs(restarts);
   for (int index = 0 ; index < restarts ; index++)
   {
     Population::Settings settings = baseSettings;
     settings.useFixedRandomSeed = true;
     settings.randomSeed = restartSeed(baseSeed, index);
-    std::unique_ptr<Population> population(new Population(settings, regression));
-    Population::RunResult result = population->execute(shouldCaptureGenerations(cli));
+    runs[index].problem.reset(new SymbolicRegression(regression));
+    runs[index].population.reset(new Population(settings, *runs[index].problem));
+  }
+
+  const bool capture = shouldCaptureGenerations(cli);
+  std::atomic<int> next(0);
+  auto work = [&]() {
+    for (int index = next++ ; index < restarts ; index = next++)
+    {
+      try
+      {
+        runs[index].result = runs[index].population->execute(capture);
+      }
+      catch (...)
+      {
+        runs[index].error = std::current_exception();
+      }
+    }
+  };
+  const unsigned int cores = std::max(1u, std::thread::hardware_concurrency());
+  const int threads = std::min(restarts, cli.threadsProvided ? cli.threads : static_cast<int>(cores));
+  std::vector<std::thread> helpers;
+  for (int helper = 1 ; helper < threads ; helper++) helpers.emplace_back(work);
+  work();
+  for (std::thread& helper : helpers) helper.join();
+  for (const Restart& run : runs)
+  {
+    if (run.error) std::rethrow_exception(run.error);
+  }
+
+  Population* best = nullptr;
+  Population::RunResult bestResult;
+  double bestFitness = 0.0;
+  for (int index = 0 ; index < restarts ; index++)
+  {
+    const Population::RunResult& result = runs[index].result;
     const double fitness = result.finalSummary.mostFit.front();
     if (restarts > 1)
     {
-      std::cout << "Restart " << (index + 1) << " (seed " << settings.randomSeed << "): fitness "
-                << fitness << '\n';
+      std::cout << "Restart " << (index + 1) << " (seed " << runs[index].population->randomSeed()
+                << "): fitness " << fitness << '\n';
     }
     if (!best || fitness < bestFitness)
     {
-      best = std::move(population);
+      best = runs[index].population.get();
       bestResult = result;
       bestFitness = fitness;
     }
+    regression.mergeArchive(*runs[index].problem);
   }
   if (restarts > 1)
   {

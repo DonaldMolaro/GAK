@@ -23,14 +23,9 @@ What you get:
   - `best_fitness`
   - `worst_fitness`
 
-For reports that include visualization payloads, you can also open:
-
-```sh
-open viewer.html
-```
-
-Then load the generated JSON file into the viewer (or open `viewer.html` in
-your browser on Linux). Custom views include:
+To browse a report visually, open `viewer.html` (in this `examples/`
+directory) in a web browser and load the JSON file into it, or paste the
+JSON into its text box. Custom views include:
 
 - traveling salesman route snapshots
 - generic and constraint-aware Sudoku boards

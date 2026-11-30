@@ -4,6 +4,7 @@
 #include <functional>
 #include <iostream>
 #include <limits>
+#include <set>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -1483,6 +1484,229 @@ void test_regression_fits_each_additive_term()
                   "The visualization should record the inputs used");
 }
 
+Dataset columnsDataset(const std::vector<std::string>& names,
+                       const std::vector<std::vector<double> >& inputs,
+                       const std::vector<double>& targets)
+{
+  Dataset data;
+  data.source = "columns";
+  data.inputNames = names;
+  data.targetName = "y";
+  data.inputs = inputs;
+  data.targets = targets;
+  return data;
+}
+
+void test_regression_scale_robustness()
+{
+  SymbolicRegression::Config config;
+  config.constantTuningBudget = 0;
+  std::mt19937 generator(3);
+
+  // Terms a thousand times apart in scale each get their own coefficient:
+  // y = a + b, fitted on the terms a and B = 1000*b. (The shared ridge
+  // shrinks terms much further apart; see LIMITATIONS.md.)
+  std::vector<std::vector<double> > inputs;
+  std::vector<double> targets;
+  for (int row = 0 ; row < 60 ; row++)
+    {
+      const double a = gak::uniformReal(generator, 0.0, 1.0);
+      const double b = gak::uniformReal(generator, 0.0, 1.0);
+      inputs.push_back({a, 1e3 * b});
+      targets.push_back(a + b);
+    }
+  SymbolicRegression mixed(columnsDataset({"a", "B"}, inputs, targets), config);
+  InstructionSet two(2);
+  SymbolicRegression::Fit fit = mixed.describe(program(two, {0, 1, geneFor(two, Operation::Add)}));
+  expect_true(fit.trainR2 > 0.9999 && std::fabs(fit.weights[0] - 1.0) < 1e-3 &&
+              std::fabs(fit.weights[1] - 1e-3) < 1e-6,
+              "Terms of very different scales should each get their correct coefficient");
+
+  // Very small inputs and targets are not mistaken for constants.
+  inputs.clear();
+  targets.clear();
+  for (int row = 0 ; row < 40 ; row++)
+    {
+      inputs.push_back({row * 1e-8});
+      targets.push_back(1e-7 * row * 1e-8 + 2e-9);
+    }
+  SymbolicRegression tiny(columnsDataset({"x"}, inputs, targets), config);
+  InstructionSet one(1);
+  const int x = geneFor(one, Operation::Variable);
+  fit = tiny.describe(program(one, {x}));
+  expect_true(fit.valid && fit.trainR2 > 0.999999 && fit.weights.size() == 1 && fit.weights[0] != 0.0,
+              "A small-valued input should get a coefficient, and a small-valued target should be accepted");
+
+  // On exact data, rounding-level differences in cross-validated error must
+  // not make a duplicated term (x + x) win over x.
+  tiny.evaluateFitness(program(one, {x}));
+  tiny.evaluateFitness(program(one, {x, x, geneFor(one, Operation::Add)}));
+  std::vector<int> genes;
+  expect_true(tiny.selectByCrossValidation(genes, fit) && fit.size == 1,
+              "Cross-validation should prefer x over x + x on exact data");
+
+  // Values beyond the evaluator's overflow limit are rejected up front.
+  inputs.assign(10, std::vector<double>(1, 0.0));
+  targets.assign(10, 0.0);
+  for (int row = 0 ; row < 10 ; row++) { inputs[row][0] = 2e12 + row; targets[row] = row; }
+  expect_throws<GAFatalException>([&]() { SymbolicRegression huge(columnsDataset({"t"}, inputs, targets), config); },
+                                  "Inputs above 1e12 should be rejected with a request to rescale");
+}
+
+void test_incremental_evaluation()
+{
+  InstructionSet set(1);
+  const int x = geneFor(set, Operation::Variable);
+  const int two = geneFor(set, Operation::Constant, 2.0);
+  const int add = geneFor(set, Operation::Add);
+  const int multiply = geneFor(set, Operation::Multiply);
+  const int sine = geneFor(set, Operation::Sin);
+
+  // x*2 + sin(x): nodes x, 2, x*2, x, sin(x), sum.
+  Expression expression = Expression::compile(program(set, {x, two, multiply, x, sine, add}), set);
+  const std::vector<int> chain = expression.nodeAndAncestors(1);
+  expect_true(chain == std::vector<int>({1, 2, 5}),
+              "nodeAndAncestors should list a node and the nodes above it, in order");
+
+  // Re-evaluating just the changed chain gives the same values as a full
+  // evaluation.
+  const InputColumns inputs(std::vector<std::vector<double> >({{0.5}, {1.5}, {-2.0}}));
+  std::vector<double> updated;
+  expect_true(expression.evaluateInto(inputs, updated), "evaluateInto should evaluate a defined formula");
+  expression.setConstant(1, 3.25);
+  std::vector<double> fresh;
+  expect_true(expression.reevaluate(inputs, chain, updated) && expression.evaluateInto(inputs, fresh) &&
+              updated == fresh,
+              "Re-evaluating the changed nodes should match a full evaluation exactly");
+
+  // The GA's fitness (tuned incrementally, reusing the tuner's score) is
+  // exactly the fitness of the tuned formula fitted from scratch.
+  Dataset data = makeDataset(quadraticTarget, 40, -2.0, 2.0);
+  for (std::size_t row = 0 ; row < data.targets.size() ; row++) data.targets[row] += std::sin(3.0 * row);
+  SymbolicRegression regression(data, SymbolicRegression::Config());
+  const BaseString genes = program(set, {x, two, multiply, sine, x, x, multiply, add});
+  expect_true(regression.evaluateFitness(genes) == regression.describe(genes).fitness,
+              "Incremental constant tuning should give exactly the from-scratch fitness");
+}
+
+void test_regression_reporting_edges()
+{
+  SymbolicRegression::Config config;
+  config.constantTuningBudget = 0;
+  InstructionSet one(1);
+  const int x = geneFor(one, Operation::Variable);
+
+  // Visualizations plot at most 1000 rows; fitting uses them all.
+  std::vector<std::vector<double> > inputs;
+  std::vector<double> targets;
+  for (int row = 0 ; row < 2500 ; row++)
+    {
+      inputs.push_back({row * 0.001});
+      targets.push_back(2.0 * row * 0.001 + 1.0);
+    }
+  SymbolicRegression large(columnsDataset({"x"}, inputs, targets), config);
+  std::ostringstream json;
+  large.writeVisualizationJson(program(one, {x}), json);
+  int points = 0;
+  for (std::size_t at = json.str().find("\"set\": ") ; at != std::string::npos ; at = json.str().find("\"set\": ", at + 1))
+    {
+      ++points;
+    }
+  expect_true(points == 1000 && json.str().find("\"rows_total\": 2500") != std::string::npos,
+              "Visualizations should plot at most 1000 rows and record the total");
+  expect_contains(json.str(), "\"intercept\": 1", "Visualizations should carry the exact intercept");
+
+  // Test R^2 is undefined (n/a, null) when the test rows have no variance.
+  SymbolicRegression::Config noFolds = config;
+  noFolds.crossValidationFolds = 0;
+  SymbolicRegression fewRows(columnsDataset({"x"}, {{1}, {2}, {3}, {4}, {5}}, {2.0, 4.1, 5.9, 8.0, 10.1}), noFolds);
+  std::ostringstream printed;
+  fewRows.printCandidate(program(one, {x}), printed);
+  std::ostringstream fewJson;
+  fewRows.writeVisualizationJson(program(one, {x}), fewJson);
+  expect_true(fewRows.testRowCount() == 1 && printed.str().find("test R2=n/a") != std::string::npos &&
+              fewJson.str().find("\"test_r2\": null") != std::string::npos,
+              "Test R^2 should be reported as undefined when the test rows have no variance");
+
+  // Column names that are not valid UTF-8 still give valid JSON.
+  Dataset latin = makeDataset(quadraticTarget, 20, -1.0, 1.0);
+  latin.targetName = "temp\xe9rature";
+  latin.inputNames = {"caf\xc3\xa9"};
+  SymbolicRegression named(latin, config);
+  std::ostringstream namedJson;
+  named.writeVisualizationJson(program(one, {x}), namedJson);
+  expect_true(namedJson.str().find("\"temp\\ufffdrature\"") != std::string::npos &&
+              namedJson.str().find("\"caf\xc3\xa9\"") != std::string::npos,
+              "Invalid UTF-8 should become U+FFFD while valid UTF-8 passes through");
+}
+
+void test_regression_effects_and_term_shares()
+{
+  // y = 3*a + 2*b*b exactly; c is irrelevant.
+  Dataset data;
+  data.source = "effects";
+  data.inputNames = {"a", "b", "c"};
+  data.targetName = "y";
+  std::mt19937 generator(5);
+  for (int row = 0 ; row < 60 ; row++)
+    {
+      std::vector<double> inputs(3);
+      for (double& value : inputs) value = gak::uniformReal(generator, -1.0, 1.0);
+      data.inputs.push_back(inputs);
+      data.targets.push_back(3.0 * inputs[0] + 2.0 * inputs[1] * inputs[1]);
+    }
+  SymbolicRegression::Config config;
+  config.constantTuningBudget = 0;
+  SymbolicRegression regression(data, config);
+  InstructionSet set(3);
+  const BaseString genes = program(set, {0, 1, geneFor(set, Operation::Square), geneFor(set, Operation::Add)});
+  std::ostringstream json;
+  regression.writeVisualizationJson(genes, json);
+  const std::string text = json.str();
+  int effectCurves = 0;
+  for (std::size_t at = text.find("{ \"input\": ") ; at != std::string::npos ; at = text.find("{ \"input\": ", at + 1))
+    {
+      ++effectCurves;
+    }
+  expect_true(effectCurves == 3,
+              "The visualization should include an effect curve for every input");
+  // The effect of c is flat: every point on its curve has the same value.
+  const std::size_t cStart = text.find("{ \"input\": \"c\", \"curve\": [");
+  const std::size_t cEnd = text.find("] }", cStart);
+  std::istringstream cCurve(text.substr(cStart, cEnd - cStart));
+  std::string token;
+  std::set<std::string> values;
+  while (std::getline(cCurve, token, ']'))
+    {
+      const std::size_t comma = token.rfind(", ");
+      if (comma != std::string::npos && token.find('[') != std::string::npos)
+        {
+          values.insert(token.substr(comma + 2));
+        }
+    }
+  expect_true(values.size() == 1, "An unused input should have a flat effect curve");
+  expect_contains(text, "{ \"text\": \"a\", \"weight\": 3, \"share\": ",
+                  "Each term should report its fitted weight");
+  expect_contains(text, "\"inputs\": [\"b\"] }",
+                  "Each term should list the inputs it involves");
+  // Shares add up to the training R^2 (1 for this exact formula).
+  double total = 0.0;
+  for (std::size_t at = text.find("\"share\": ") ; at != std::string::npos ; at = text.find("\"share\": ", at + 1))
+    {
+      total += std::stod(text.substr(at + 10));
+    }
+  expect_true(std::fabs(total - 1.0) < 1e-6, "Term shares should add up to the training R^2");
+
+  // A single input gets neither view.
+  SymbolicRegression single(makeDataset(quadraticTarget, 20, -1.0, 1.0), config);
+  InstructionSet oneSet(1);
+  std::ostringstream singleJson;
+  single.writeVisualizationJson(program(oneSet, {geneFor(oneSet, Operation::Variable)}), singleJson);
+  expect_true(singleJson.str().find("\"effects\"") == std::string::npos &&
+              singleJson.str().find("\"terms\"") == std::string::npos,
+              "Single-input visualizations should not include effects or terms");
+}
+
 void test_regression_counts_input_usage()
 {
   Dataset data;
@@ -1632,8 +1856,8 @@ void test_regression_output_and_visualization()
   std::ostringstream multiJson;
   multi.writeVisualizationJson(program(multiSet, {0, 1, geneFor(multiSet, Operation::Multiply)}), multiJson);
   expect_contains(multiJson.str(), "\"inputs\": [\"a\", \"b\"]", "Visualization should list every input");
-  expect_true(multiJson.str().find("\"curve\": [] }") != std::string::npos,
-              "Multi-input visualizations should not include a curve");
+  expect_true(multiJson.str().find("\"curve\": [], \"effects\": [") != std::string::npos,
+              "Multi-input visualizations should have an empty main curve, then effect curves");
 }
 
 void test_regression_formula_variants_and_holdout()
@@ -1759,6 +1983,13 @@ void test_dataset_file_and_format_edges()
   expect_true(failsWith([]() { std::istringstream in("x,y\n1,inf\n3,4\n5,6\n"); loadCsvDataset(in, "i.csv"); },
                         "non-numeric value 'inf'"),
               "CSV loader should reject non-finite values");
+  expect_true(failsWith([]() { std::istringstream in("x,y,x\n1,2,3\n4,5,6\n7,8,9\n"); loadCsvDataset(in, "d.csv"); },
+                        "column name 'x' appears more than once"),
+              "CSV loader should reject duplicate column names");
+  std::istringstream bom("\xEF\xBB\xBFx,y\n1,2\n3,4\n5,6\n");
+  Dataset withBom = loadCsvDataset(bom, "bom.csv", "y");
+  expect_true(withBom.inputNames[0] == "x" && withBom.targetName == "y",
+              "CSV loader should drop a UTF-8 byte-order mark from the first column name");
 }
 
 void test_expression_construction_errors()
@@ -2221,6 +2452,10 @@ int main()
   test_expression_additive_terms();
   test_regression_fits_each_additive_term();
   test_regression_counts_input_usage();
+  test_regression_effects_and_term_shares();
+  test_regression_scale_robustness();
+  test_regression_reporting_edges();
+  test_incremental_evaluation();
   test_regression_output_and_visualization();
   test_regression_formula_variants_and_holdout();
   test_regression_configuration_errors();

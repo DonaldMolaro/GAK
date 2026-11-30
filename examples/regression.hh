@@ -79,6 +79,9 @@ public:
       int size = 0;                 // formula nodes
       double trainR2 = 0.0;
       double testR2 = 0.0;
+      // False when the test rows have no variance (R² is then undefined),
+      // for example with very few test rows.
+      bool testR2Defined = false;
       double trainRmse = 0.0;
       double testRmse = 0.0;
       // Set only by selectByCrossValidation.
@@ -100,6 +103,11 @@ public:
    // lowest training error evaluated so far (across every run that used this
    // problem object).
    int archivedSizeCount() const { return static_cast<int>(archive_.size()); }
+   // Fold another run's archive into this one, as if its evaluations had
+   // come after this one's: a size's entry is replaced only by a strictly
+   // lower training error. Merging independent restarts in restart order
+   // gives exactly the archive of running them one after another.
+   void mergeArchive(const SymbolicRegression& other);
    // Choose the final formula from the archive by cross-validated error.
    // Returns false when cross-validation is disabled or nothing has been
    // evaluated.
@@ -132,6 +140,7 @@ private:
    struct Split
    {
       std::vector<std::vector<double> > inputs;
+      InputColumns columns; // the same inputs, column-major, for fitting
       std::vector<double> targets;
       double mean = 0.0;
       double variance = 0.0; // population variance of the targets
@@ -139,9 +148,13 @@ private:
 
    static Split makeSplit(const Dataset& dataset, const std::vector<int>& rows);
    // Scaled MSE of `expression` on `rows`, or +infinity if it is undefined.
-   double scaledError(const Expression& expression, const Split& rows) const;
-   // Tune the formula's constants to minimize scaledError on `rows`.
-   void tuneConstants(Expression& expression, const Split& rows) const;
+   // Tune the formula's constants to minimize the fitted model's mean squared
+   // error on `rows`. Returns that error for the tuned formula (infinity if
+   // it is undefined), or NaN when nothing was tuned and no error computed.
+   double tuneConstants(Expression& expression, const Split& rows) const;
+   // The fitness of a formula of `size` nodes and `termCount` model terms
+   // with training error `trainMse`.
+   double fitnessOf(double trainMse, int size, std::size_t termCount) const;
    std::unique_ptr<Chromosome> truncated(std::unique_ptr<Chromosome> chromosome,
                                          const Population& population) const;
 
@@ -154,11 +167,16 @@ private:
       std::vector<int> genes;
    };
    void heldOutScore(const Expression& expression, const Fit& fit,
-                     const Split& split, double& r2, double& rmse) const;
+                     const Split& split, double& r2, double& rmse, bool& defined) const;
    // Predictions of a fitted formula on `inputs`; false if it is undefined.
    bool predictRows(const Expression& expression, const Fit& fit,
                     const std::vector<std::vector<double> >& inputs,
                     std::vector<double>& predictions) const;
+   // Visualization extras for several inputs: "effects" (partial dependence
+   // per input) and "terms" (each additive term's share of the explained
+   // variance and the inputs it involves).
+   void writeEffectsJson(const Expression& expression, const Fit& fit, std::ostream& out) const;
+   void writeTermSharesJson(const Expression& expression, const Fit& fit, std::ostream& out) const;
    // Out-of-fold mean squared error of a formula structure, and its
    // standard error over the training rows.
    bool crossValidationStats(const BaseString& genes, double& mse, double& standardError) const;
@@ -170,4 +188,6 @@ private:
    std::vector<Split> foldHeld_; // per fold: the training rows inside it
    Split test_;
    std::map<int, Archived> archive_;
+   std::vector<int> visualizationRows_;                     // rows plotted, at most 1000
+   std::vector<std::vector<double> > visualizationInputs_;  // their inputs
 };
