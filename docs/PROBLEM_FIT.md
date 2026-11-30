@@ -86,6 +86,27 @@ Reference examples:
 - [examples/sudoku.cc](../examples/sudoku.cc)
 - [examples/sudoku_constrained.cc](../examples/sudoku_constrained.cc)
 
+### Search over decisions with a feasibility decoder
+
+A chromosome can encode construction choices instead of explicit coordinates.
+A deterministic decoder turns those choices into a legal candidate. Generic
+mutation and crossover then operate on the choices, while the decoder enforces
+constraints.
+
+The [2D packing example](../examples/binpacking.cc) sorts part priorities and
+places every rectangle into a disjoint free region. Bounds and non-overlap
+hold by construction, without penalties or permutation repair. This pattern
+also applies to scheduling priorities and route construction, provided the
+decoder enforces each domain's constraints. Its limitation is that the GA can
+only explore solutions the decoder can construct.
+
+### Permutation optimization
+
+For an NP-hard permutation example, see
+[quadratic assignment](../examples/lab_qap.md). Unlike packing's decoder,
+this model stores the assignment itself and preserves feasibility with
+permutation operators. Optional bounded local swaps demonstrate hybrid search.
+
 ### Black-box numeric optimization
 
 These are problems where the objective is numeric, but derivatives or closed

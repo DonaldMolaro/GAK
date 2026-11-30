@@ -26,18 +26,45 @@ What you get:
 For reports that include visualization payloads, you can also open:
 
 ```sh
-open examples/viewer.html
+open viewer.html
 ```
 
-Then load the generated JSON file into the viewer. The first custom visual
-views are:
+Then load the generated JSON file into the viewer (or open `viewer.html` in
+your browser on Linux). Custom views include:
 
 - traveling salesman route snapshots
-- constraint-aware Sudoku board snapshots
+- generic and constraint-aware Sudoku boards
+- N-Queens, Latin squares, graph coloring, timetables, and knapsack
+- 2D packing sheets with stable part colors and hatched unused material
+- quadratic assignment with facility locations and costly flow connections
+- symbolic regression fits and diagnostics
 
-Other problems currently fall back to a generic gene viewer.
+For packing, for example:
+
+```sh
+./GA B --seed 1 --samples 4 --report-json /tmp/gak-packing.json
+```
+
+Problems without a custom renderer fall back to a generic gene viewer.
 
 ## Multi-Seed Sweeps
+
+For QAP, compare plain and hybrid runs with the same seed list:
+
+```sh
+./sweep_runs.sh P /tmp/qap-plain 1 2 3 4 5 -- --facilities 36 --instance-seed 42
+./sweep_runs.sh P /tmp/qap-hybrid 1 2 3 4 5 -- --facilities 36 --instance-seed 42 --local-search 50
+```
+
+The per-run JSON records additional computation in `result.qap_search`:
+`fitness_calls`, `local_swap_probes`, and `local_search_budget`. The sweep's
+standard summary does not include these extra fields. Compare them as well as
+fitness: a swap probe costs O(n), whereas a full fitness call costs O(n^2).
+Equal evaluation budgets do not give plain and hybrid runs equal total work.
+Generated reports also record the instance seed and proven optimum. Keep the
+instance seed fixed when comparing search settings, and inspect the remaining
+gap as well as whether a run reached the optimum. The viewer opens on the final
+snapshot; move its slider back to generation zero to watch the improvements.
 
 Use the sweep helper:
 

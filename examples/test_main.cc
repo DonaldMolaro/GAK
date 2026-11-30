@@ -1,6 +1,9 @@
 #include <cmath>
+#include <algorithm>
+#include <numeric>
 #include <functional>
 #include <iostream>
+#include <limits>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -14,6 +17,8 @@
 #include "f6.hh"
 #include "graphcoloring.hh"
 #include "knapsack.hh"
+#include "binpacking.hh"
+#include "qap.hh"
 #include "latinsquare.hh"
 #include "nqueens.hh"
 #include "sudoku.hh"
@@ -1812,8 +1817,360 @@ void test_example_printers_and_edges()
 
 }
 
+// Check the decoder's contract independently of its free-region bookkeeping.
+void expect_legal_packing(const BinPacking& problem, const BaseString& genes)
+{
+  const auto layout = problem.decode(genes);
+  std::vector<int> seen(problem.parts().size(), 0);
+  std::vector<long long> areas(layout.usedArea.size(), 0);
+  for (const auto& p : layout.placements)
+  {
+    expect_true(p.part >= 0 && p.part < static_cast<int>(seen.size()), "Packing should use a known part");
+    if (p.part < 0 || p.part >= static_cast<int>(seen.size())) continue;
+    ++seen[p.part];
+    const auto& original = problem.parts()[p.part];
+    expect_true(p.width == (p.rotated ? original.height : original.width) &&
+                p.height == (p.rotated ? original.width : original.height),
+                "Packing should preserve each part's dimensions");
+    expect_true(p.x >= 0 && p.y >= 0 && p.x + p.width <= problem.sheetWidth() &&
+                p.y + p.height <= problem.sheetHeight(), "Every part should stay inside its sheet");
+    expect_true(p.sheet >= 0 && p.sheet < static_cast<int>(areas.size()), "Packing should use a known sheet");
+    if (p.sheet >= 0 && p.sheet < static_cast<int>(areas.size()))
+      areas[p.sheet] += static_cast<long long>(p.width) * p.height;
+  }
+  for (int count : seen) expect_true(count == 1, "Each part should appear exactly once, even with tied priorities");
+  expect_true(areas == layout.usedArea, "Packing should report accurate per-sheet used area");
+  for (std::size_t i = 0; i < layout.placements.size(); ++i)
+    for (std::size_t j = i + 1; j < layout.placements.size(); ++j)
+    {
+      const auto& a = layout.placements[i];
+      const auto& b = layout.placements[j];
+      expect_true(a.sheet != b.sheet || a.x + a.width <= b.x || b.x + b.width <= a.x ||
+                  a.y + a.height <= b.y || b.y + b.height <= a.y, "Packed rectangles must not overlap");
+    }
+}
+
+void test_bin_packing_decoder_and_objective()
+{
+  BinPacking packing;
+  auto settings = packing.recommendedSettings();
+  Population population(settings, packing);
+  BaseString genes(settings.chromosomeLength, settings.baseStates);
+  expect_true(packing.totalArea() == 172 && packing.areaLowerBound() == 2,
+              "Demo should have 172 area units and a two-sheet lower bound");
+  const int order[] = {0, 6, 4, 10, 2, 8, 3, 9, 1, 7, 5, 11};
+  for (int rank = 0; rank < 12; ++rank) genes.setValue(order[rank], rank);
+  expect_legal_packing(packing, genes);
+  expect_true(packing.decode(genes).usedArea.size() == 2, "Known demo ordering should fit on two sheets");
+  expect_true(packing.hasReachedSolution(population, genes, packing.evaluateFitness(genes)),
+              "Reaching the area lower bound should certify an optimal sheet count");
+
+  BinPacking squares(3, 3, {{2, 2}, {2, 2}});
+  BaseString tied(4, BinPacking::kGeneStates);
+  Population squaresPopulation(squares.recommendedSettings(), squares);
+  expect_legal_packing(squares, tied);
+  expect_true(squares.decode(tied).usedArea.size() == 2 && squares.areaLowerBound() == 1,
+              "Area bounds need not be geometrically attainable");
+  expect_true(!squares.hasReachedSolution(squaresPopulation, tied, squares.evaluateFitness(tied)),
+              "Feasibility alone must not be called optimal");
+  expect_true(squares.decode(tied).placements.front().part == 0,
+              "Equal priorities should break ties by part ID");
+
+  BinPacking rotation(4, 3, {{3, 2}});
+  BaseString orientation(2, BinPacking::kGeneStates);
+  orientation.setValue(1, 255);
+  expect_true(rotation.decode(orientation).placements.front().rotated, "Rotation genes should select a 90 degree turn");
+  BinPacking forced(3, 2, {{2, 3}});
+  orientation.clearValue(1);
+  expect_true(forced.decode(orientation).placements.front().rotated, "Decoder should enforce the only fitting orientation");
+  BinPacking noRotation(4, 3, {{3, 2}}, false);
+  orientation.setValue(1, 255);
+  expect_true(!noRotation.decode(orientation).placements.front().rotated, "Disabled rotation should ignore rotation keys");
+
+  // Same parts and area, but a rotation fragments the sheet and needs two.
+  BinPacking preference(4, 4, {{3, 2}, {3, 2}});
+  BaseString compact(4, BinPacking::kGeneStates);
+  BaseString fragmented = compact;
+  fragmented.setValue(2, 255);
+  expect_true(preference.decode(compact).usedArea.size() == 1 &&
+              preference.decode(fragmented).usedArea.size() == 2 &&
+              preference.evaluateFitness(compact) < preference.evaluateFitness(fragmented),
+              "A layout using fewer sheets should always have lower cost");
+
+  std::ostringstream text, json, input;
+  packing.printCandidate(genes, text);
+  packing.writeVisualizationJson(genes, json);
+  packing.writeInput(input);
+  expect_contains(text.str(), "sheets=2 lower-bound=2 unused-area=28", "Packing should print material usage");
+  expect_contains(json.str(), "\"type\": \"bin_packing\"", "Packing should export a typed visual frame");
+  expect_contains(json.str(), "\"sheet_count\": 2", "Packing JSON should include sheet count");
+  expect_contains(json.str(), "\"placements\": [", "Packing JSON should include positioned rectangles");
+  expect_contains(input.str(), "zero kerf", "Demo inputs should explain the cutting assumption");
+}
+
+void test_bin_packing_validation_and_evolution()
+{
+  expect_throws<GAFatalException>([] { BinPacking p(0, 10, {{1, 1}}); }, "Packing should reject zero sheet dimensions");
+  expect_throws<GAFatalException>([] { BinPacking p(10, 10, {}); }, "Packing should require parts");
+  expect_throws<GAFatalException>([] { BinPacking p(10, 10, {{0, 1}}); }, "Packing should reject zero part dimensions");
+  expect_throws<GAFatalException>([] { BinPacking p(10, 10, {{11, 11}}); }, "Oversized parts should fail before searching");
+  expect_throws<GAFatalException>([] { BinPacking p(3, 2, {{2, 3}}, false); }, "Rotation restrictions should be validated");
+  expect_throws<GAFatalException>([] { BinPacking p(10, 10, std::vector<BinPacking::Part>(1025, {1, 1})); },
+                                 "Packing should enforce the engine's gene limit");
+  expect_throws<GAFatalException>([] {
+    const int large = std::numeric_limits<int>::max();
+    BinPacking p(large, large, {{large, large}, {large, large}, {large, large}});
+  }, "Packing should reject area totals that would overflow");
+  BinPacking packing;
+  auto settings = packing.recommendedSettings();
+  for (int failure = 0; failure < 4; ++failure)
+  {
+    auto bad = settings;
+    if (failure == 0) --bad.chromosomeLength;
+    if (failure == 1) bad.baseStates = 2;
+    if (failure == 2) bad.variableLength = Population::VariableLengthMode::Variable;
+    if (failure == 3) bad.operation = Population::OperationMode::Maximize;
+    expect_throws<GAFatalException>([&] { Population invalid(bad, packing); }, "Packing should reject incompatible settings");
+  }
+  expect_throws<GAFatalException>([&] { packing.decode(BaseString(2, 256)); }, "Decoder should reject the wrong length");
+  expect_throws<GAFatalException>([&] { packing.decode(BaseString(24, 2)); }, "Decoder should reject the wrong alphabet");
+
+  settings.useFixedRandomSeed = true;
+  settings.randomSeed = 42;
+  settings.bitMutationRate = 1.0;
+  Population population(settings, packing);
+  for (int i = 0; i < 80; ++i)
+  {
+    auto mother = PopulationTestRig::createInitialChromosome(population);
+    auto father = PopulationTestRig::createInitialChromosome(population);
+    auto children = PopulationTestRig::mateChromosomes(population, *mother, *father);
+    PopulationTestRig::mutateChromosome(population, *children.first);
+    expect_legal_packing(packing, mother->genes());
+    expect_legal_packing(packing, children.first->genes());
+    expect_legal_packing(packing, children.second->genes());
+  }
+
+  settings.numberOfIndividuals = 16;
+  settings.numberOfTrials = 160;
+  Population first(settings, packing), second(settings, packing);
+  const auto a = first.execute(true), b = second.execute(true);
+  expect_true(a.evaluations == b.evaluations && a.finalSummary.mostFit == b.finalSummary.mostFit &&
+              a.generationReports.back().bestCandidateGenes == b.generationReports.back().bestCandidateGenes,
+              "Packing runs should reproduce with the same seed");
+  BinPacking exact(4, 4, {{2, 2}, {2, 2}, {2, 2}, {2, 2}});
+  auto exactSettings = exact.recommendedSettings();
+  exactSettings.useFixedRandomSeed = true;
+  exactSettings.randomSeed = 1;
+  Population solved(exactSettings, exact);
+  expect_true(solved.execute(true).solutionFound, "Exactly tiled stock should trigger the engine's solution hook");
+}
+
+BaseString qapGenes(const std::vector<int>& permutation)
+{
+  BaseString genes(static_cast<int>(permutation.size()), static_cast<int>(permutation.size()));
+  for (int i = 0; i < genes.length(); ++i) genes.setValue(i, permutation[i]);
+  return genes;
+}
+
+void test_qap_objective_delta_and_exact_reference()
+{
+  QuadraticAssignment asymmetric({{2,1,4}, {0,3,2}, {5,1,1}},
+                                {{1,2,7}, {3,4,2}, {5,6,3}});
+  expect_true(asymmetric.cost(qapGenes({2,0,1})) == 59,
+              "QAP must include both directions and nonzero diagonals in its objective");
+  std::vector<int> permutation = {0,1,2};
+  do
+  {
+    const auto genes = qapGenes(permutation);
+    for (int a = 0; a < 3; ++a) for (int b = 0; b < 3; ++b)
+    {
+      auto swapped = genes;
+      swapped.swapValues(a, b);
+      expect_true(asymmetric.swapDelta(genes, a, b) == asymmetric.cost(swapped) - asymmetric.cost(genes),
+                  "Linear-time swap deltas must match full rescoring for asymmetric matrices and diagonals");
+    }
+    auto improved = genes;
+    const int probes = asymmetric.improve(improved, 20);
+    expect_true(probes <= 20 && asymmetric.cost(improved) <= asymmetric.cost(genes),
+                "Bounded local search must preserve permutations and never worsen cost");
+  } while (std::next_permutation(permutation.begin(), permutation.end()));
+
+  QuadraticAssignment demo;
+  permutation = {0,1,2,3,4,5,6,7};
+  long long best = std::numeric_limits<long long>::max();
+  int enumerated = 0;
+  do
+  {
+    best = std::min(best, demo.cost(qapGenes(permutation)));
+    ++enumerated;
+  } while (std::next_permutation(permutation.begin(), permutation.end()));
+  expect_true(enumerated == 40320 && best == 180,
+              "Exhaustive enumeration of all 8! assignments should certify the built-in optimum of 180");
+  auto optimal = qapGenes({0,1,2,3,7,6,5,4});
+  Population population(demo.recommendedSettings(), demo);
+  expect_true(demo.hasReachedSolution(population, optimal, 180), "Built-in QAP should recognize its certified optimum");
+  expect_true(!demo.hasReachedSolution(population, qapGenes({0,1,2,3,4,5,6,7}), 0),
+              "The solution hook should verify genes rather than trust an arbitrary fitness argument");
+  std::ostringstream json, printed, input;
+  demo.writeVisualizationJson(optimal, json);
+  demo.printCandidate(optimal, printed);
+  demo.writeInput(input);
+  expect_contains(json.str(), "\"type\": \"quadratic_assignment\"", "QAP should export a typed visual frame");
+  expect_contains(json.str(), "\"cost\": 180", "QAP visualization should export exact costs");
+  expect_contains(json.str(), "\"distance\": [", "QAP visualization should carry actual matrix distances");
+  expect_contains(printed.str(), "1->1", "QAP should print one-based facility-to-location assignments");
+  expect_contains(input.str(), "local search", "QAP should print the hybrid search budget before execution");
+}
+
+void test_qap_loader_and_errors()
+{
+  std::istringstream file("2\n0 5\n2 0\n\n0 3\n7 0\n");
+  auto loaded = QuadraticAssignment::read(file);
+  auto genes = qapGenes({0,1});
+  expect_true(loaded.cost(genes) == 29, "QAPLIB loader should read flow first and distance second");
+  Population population(loaded.recommendedSettings(), loaded);
+  expect_true(!loaded.hasReachedSolution(population, genes, 29), "Loaded instances must not invent an optimum");
+  std::ostringstream unknown;
+  loaded.writeVisualizationJson(genes, unknown);
+  expect_contains(unknown.str(), "\"target_cost\": null", "Absent reference targets must remain explicit");
+  for (const std::string text : {"", "1", "2049", "2 0 1", "2 0 1 1 0 0 1 1 0 junk",
+                                  "2 0 -1 1 0 0 1 1 0", "2 0 1.5 1 0 0 1 1 0"})
+    expect_throws<GAFatalException>([&] { std::istringstream bad(text); QuadraticAssignment::read(bad); },
+                                   "Malformed QAP input must be rejected");
+  expect_throws<GAFatalException>([] { QuadraticAssignment q(QuadraticAssignment::Matrix{}, QuadraticAssignment::Matrix{}); },
+                                 "QAP should reject empty instances");
+  expect_throws<GAFatalException>([] { QuadraticAssignment q({{0,1},{1,0}}, {{0}}); }, "QAP should reject dimension mismatches");
+  expect_throws<GAFatalException>([] { QuadraticAssignment q({{0},{1}}, {{0,1},{1,0}}); }, "QAP should reject ragged matrices");
+  expect_throws<GAFatalException>([] { QuadraticAssignment q(-1); }, "QAP should reject negative local search budgets");
+  expect_throws<GAFatalException>([] { QuadraticAssignment q(0, -2); }, "QAP should reject invalid reference targets");
+  expect_throws<GAFatalException>([] { QuadraticAssignment q({{0,1000000000},{1000000000,0}},
+                                                          {{0,1000000000},{1000000000,0}}); },
+                                 "QAP should reject costs outside double's exact integer range");
+  expect_throws<GAFatalException>([&] { loaded.cost(qapGenes({0,0})); }, "QAP must reject duplicate assignments");
+  expect_throws<GAFatalException>([&] { loaded.cost(qapGenes({0,1,2})); }, "QAP must reject candidate length mismatches");
+  expect_throws<GAFatalException>([&] { loaded.cost(BaseString(2, 3)); }, "QAP must reject candidate alphabet mismatches");
+  expect_throws<GAFatalException>([&] { loaded.swapDelta(genes, -1, 1); }, "QAP swaps must check indices");
+  expect_throws<GAFatalException>([&] { loaded.improve(genes, -1); }, "Direct local search must check its budget");
+  expect_true(loaded.improve(genes, 0) == 0, "Zero budget should perform no local search");
+  for (int i = 0; i < 4; ++i)
+  {
+    auto bad = loaded.recommendedSettings();
+    if (i == 0) bad.operation = Population::OperationMode::Maximize;
+    if (i == 1) ++bad.chromosomeLength;
+    if (i == 2) ++bad.baseStates;
+    if (i == 3) bad.variableLength = Population::VariableLengthMode::Variable;
+    expect_throws<GAFatalException>([&] { Population invalid(bad, loaded); }, "QAP should reject incompatible engine settings");
+  }
+}
+
+void test_qap_operators_hybrid_and_reproducibility()
+{
+  QuadraticAssignment qap(20);
+  auto settings = qap.recommendedSettings();
+  settings.useFixedRandomSeed = true;
+  settings.randomSeed = 7;
+  settings.crossOverRate = 1.0;
+  settings.bitMutationRate = 1.0;
+  Population population(settings, qap);
+  for (int i = 0; i < 100; ++i)
+  {
+    auto mother = qap.initializeCandidate(population), father = qap.initializeCandidate(population);
+    auto children = qap.mateCandidates(population, *mother, *father);
+    for (Chromosome* child : {children.first.get(), children.second.get()})
+    {
+      qap.cost(child->genes()); // Throws if a permutation was broken.
+      qap.mutateCandidate(population, *child);
+      expect_true(qap.cost(child->genes()) >= 180, "QAP operators must preserve legal assignments and respect the exact bound");
+    }
+  }
+  expect_true(qap.localSearchProbes() > 0 && qap.localSearchProbes() <= 4000,
+              "Hybrid mutation should account for bounded extra neighbor probes");
+  settings.crossOverRate = 0.0;
+  settings.bitMutationRate = 0.0;
+  Population copies(settings, qap);
+  auto mother = qap.initializeCandidate(copies), father = qap.initializeCandidate(copies);
+  auto children = qap.mateCandidates(copies, *mother, *father);
+  expect_true(children.first->equals(*mother) && children.second->equals(*father), "Zero crossover should clone QAP parents");
+  const auto before = qap.cost(children.first->genes());
+  qap.mutateCandidate(copies, *children.first);
+  expect_true(qap.cost(children.first->genes()) <= before, "Local search should still run when random mutation is disabled");
+  QuadraticAssignment plain;
+  const auto plainBefore = children.second->genes();
+  plain.mutateCandidate(copies, *children.second);
+  expect_true(plain.cost(children.second->genes()) == plain.cost(plainBefore) && plain.localSearchProbes() == 0,
+              "Plain mode with zero mutation should leave a candidate unchanged and perform no probes");
+
+  settings.numberOfIndividuals = 24;
+  settings.numberOfTrials = 600;
+  settings.crossOverRate = 0.8;
+  settings.bitMutationRate = 0.04;
+  QuadraticAssignment firstProblem(20), secondProblem(20);
+  Population first(settings, firstProblem), second(settings, secondProblem);
+  const auto a = first.execute(true), b = second.execute(true);
+  expect_true(a.finalSummary.mostFit == b.finalSummary.mostFit && a.evaluations == b.evaluations &&
+              a.generationReports.back().bestCandidateGenes == b.generationReports.back().bestCandidateGenes &&
+              firstProblem.localSearchProbes() == secondProblem.localSearchProbes(),
+              "QAP hybrid runs and work counts should reproduce under a fixed seed");
+  expect_true(firstProblem.fitnessCalls() == static_cast<std::uint64_t>(a.evaluations),
+              "QAP should account for GA fitness calls separately from local swap probes");
+}
+
+void test_generated_qap_instances()
+{
+  for (int n : {2, 5, 6})
+  {
+    auto problem = QuadraticAssignment::gridInstance(n, 42);
+    std::vector<int> order(n);
+    std::iota(order.begin(), order.end(), 0);
+    long long best = std::numeric_limits<long long>::max();
+    do { best = std::min(best, problem.cost(qapGenes(order))); }
+    while (std::next_permutation(order.begin(), order.end()));
+    expect_true(best == problem.knownOptimum(),
+                "Generated grid optimum must agree with exhaustive search, including partial rows");
+  }
+  auto first = QuadraticAssignment::gridInstance(36, 42);
+  auto second = QuadraticAssignment::gridInstance(36, 42);
+  auto different = QuadraticAssignment::gridInstance(36, 43);
+  std::vector<int> identity(36);
+  std::iota(identity.begin(), identity.end(), 0);
+  const auto genes = qapGenes(identity);
+  std::ostringstream a, b, c;
+  first.writeVisualizationJson(genes, a);
+  second.writeVisualizationJson(genes, b);
+  different.writeVisualizationJson(genes, c);
+  expect_true(a.str() == b.str() && a.str() != c.str(),
+              "Instance seeds must reproduce matrices independently of GA seeds");
+  expect_contains(a.str(), "\"location_coordinates\": [{\"x\":0,\"y\":0}",
+                  "Generated QAP reports must include actual grid geometry");
+  expect_true(first.recommendedSettings().numberOfIndividuals == 200 &&
+              first.recommendedSettings().numberOfTrials == 100000,
+              "Larger QAP instances should have a larger default population and evaluation budget");
+  auto settings = first.recommendedSettings();
+  settings.numberOfIndividuals = 24;
+  settings.numberOfTrials = 120;
+  settings.useFixedRandomSeed = true;
+  settings.randomSeed = 7;
+  Population population(settings, first);
+  const auto result = population.execute(true);
+  expect_true(!result.solutionFound && result.evaluations >= settings.numberOfTrials &&
+              result.generationReports.size() > 2,
+              "A larger unsolved instance must continue evolving until its evaluation budget");
+  expect_true(result.finalSummary.mostFit.front() <= result.generationReports.front().bestCandidateFitness,
+              "The retained elite should preserve or improve the best cost during convergence");
+  expect_throws<GAFatalException>([] { QuadraticAssignment::gridInstance(1, 42); },
+                                 "Generated QAP should reject invalid facility counts");
+  expect_throws<GAFatalException>([] { QuadraticAssignment::gridInstance(5, 42, 0, -2); },
+                                 "Generated QAP should reject invalid targets");
+}
+
 int main()
 {
+  test_qap_objective_delta_and_exact_reference();
+  test_qap_loader_and_errors();
+  test_qap_operators_hybrid_and_reproducibility();
+  test_generated_qap_instances();
+  test_bin_packing_decoder_and_objective();
+  test_bin_packing_validation_and_evolution();
   test_dome_fitness();
   test_f6_fitness_is_positive();
   test_spell_fitness_matches_target_word();

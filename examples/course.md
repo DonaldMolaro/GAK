@@ -189,7 +189,32 @@ Self-check:
 2. Which parts are problem responsibilities?
 3. Which hook would you override first for a highly constrained problem?
 
+## Optional Lab: Feasibility Decoders
+
+Read [lab_packing.md](lab_packing.md), then run:
+
+```sh
+./GA B --seed 1 --population 24 --trials 1200 --report-json /tmp/packing.json
+```
+
+Load the report in `viewer.html`. Unlike Sudoku's custom operators, this
+example uses generic variation on placement priorities and rotation choices.
+A deterministic decoder enforces sheet bounds, non-overlap, and part
+conservation. Compare these two approaches to keeping candidates legal.
+
+Self-check:
+
+1. Why do tied priorities not duplicate or omit parts?
+2. What layouts can the guillotine decoder never construct?
+3. Why does reaching the area bound prove an optimal sheet count, while
+   failing to reach it prove nothing about optimality?
+
 ## Module 8: Building Your Own Problem
+
+For an additional combinatorial optimization case study, follow
+[lab_qap.md](lab_qap.md). Compare a plain permutation GA against a hybrid that
+improves children through local swaps. Track both GA evaluations and local
+search probes so the extra computation is visible.
 
 Read:
 
@@ -221,6 +246,7 @@ Best templates:
 - `Knapsack` for binary search
 - `NQueens` for symbolic constraint scoring
 - `SudokuConstrained` for structured operators
+- `BinPacking` for generic operators with a feasible-layout decoder
 
 ## Next References
 

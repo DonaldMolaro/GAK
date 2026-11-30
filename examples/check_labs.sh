@@ -70,6 +70,15 @@ check_scheduling() {
   printf '%s' "$output_m" | grep -q "course timetabling\|Timetable:"
 }
 
+check_packing() {
+  run_and_check "2D packing" ./GA B --seed 1 --population 24 --trials 120
+}
+
+check_qap() {
+  run_and_check "Quadratic assignment (plain)" ./GA P --seed 1 --population 24 --trials 240
+  run_and_check "Quadratic assignment (hybrid)" ./GA P --seed 1 --population 24 --trials 240 --local-search 20
+}
+
 check_numeric() {
   output_d="$(./GA D --seed 1 --population 24 --trials 120)"
   printf '%s\n' "$output_d"
@@ -100,6 +109,8 @@ check_sudoku() {
 case "$MODE" in
   all)
     check_knapsack
+    check_packing
+    check_qap
     check_symbolic
     check_numeric
     check_constraints
@@ -108,6 +119,12 @@ case "$MODE" in
     ;;
   knapsack)
     check_knapsack
+    ;;
+  packing)
+    check_packing
+    ;;
+  qap)
+    check_qap
     ;;
   symbolic)
     check_symbolic
@@ -125,7 +142,7 @@ case "$MODE" in
     check_sudoku
     ;;
   *)
-    echo "usage: ./check_labs.sh [all|knapsack|symbolic|numeric|constraints|scheduling|sudoku]" >&2
+    echo "usage: ./check_labs.sh [all|knapsack|packing|qap|symbolic|numeric|constraints|scheduling|sudoku]" >&2
     exit 1
     ;;
 esac

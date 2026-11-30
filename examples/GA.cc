@@ -19,6 +19,9 @@
 #include "f6.hh"
 #include "graphcoloring.hh"
 #include "knapsack.hh"
+#include "binpacking.hh"
+#include "qap.hh"
+#include "except.hh"
 #include "latinsquare.hh"
 #include "nqueens.hh"
 #include "spell.hh"
@@ -66,6 +69,14 @@ struct CliOptions
   std::string reportJsonPath;
   std::string reportCsvPath;
   std::string dataPath;
+  int localSearchBudget = 0;
+  bool localSearchProvided = false;
+  long long qapTarget = -1;
+  bool qapTargetProvided = false;
+  int facilities = 36;
+  bool facilitiesProvided = false;
+  unsigned int instanceSeed = 42;
+  bool instanceSeedProvided = false;
   std::string targetColumn;
   bool holdoutProvided = false;
   double holdout = 0.0;
@@ -578,6 +589,8 @@ void usage(std::ostream& out)
   out << "  T   Traveling Salesman\n";
   out << "  Q   8 Queens\n";
   out << "  K   Knapsack\n";
+  out << "  B   2D bin packing / guillotine cutting stock\n";
+  out << "  P   Quadratic assignment (built-in instance or --data QAPLIB file)\n";
   out << "  L   Latin Square\n";
   out << "  G   Graph Coloring\n";
   out << "  M   Timetable\n";
@@ -594,6 +607,11 @@ void usage(std::ostream& out)
   out << "  --tournament N    Tournament size (implies --selection tournament)\n";
   out << "  --grid N          Override TSP grid size\n";
   out << "  --data P          CSV of measured points for mode R (header row, numeric values)\n";
+  out << "                    Or a QAPLIB-format matrix file for mode P\n";
+  out << "  --local-search N  Mode P: maximum swap probes per child (0 = plain GA, default)\n";
+  out << "  --qap-target N    Mode P: stop at cost <= N; loaded data has no target by default\n";
+  out << "  --facilities N    Mode P: generated grid instance size (default 36, range 2..2048)\n";
+  out << "  --instance-seed N Mode P: seed for generated problem data (default 42)\n";
   out << "  --target NAME     Output column for mode R (default: the last column)\n";
   out << "  --holdout R       Share of rows held out for testing in mode R (default 0.25)\n";
   out << "  --folds N         Cross-validation folds for choosing the final formula in mode R\n";
@@ -783,6 +801,34 @@ bool parseCliOptions(int argc, char* argv[], CliOptions& options)
     {
       options.tournamentProvided = parsePositiveInt(value, options.tournament);
       if (!options.tournamentProvided) return reportInvalidValue(arg, value, "a positive integer");
+    }
+    else if (arg == "--facilities")
+    {
+      options.facilitiesProvided = true;
+      if (!parseInt(value, options.facilities) || options.facilities < 2 || options.facilities > 2048)
+        return reportInvalidValue(arg, value, "an integer from 2 to 2048");
+    }
+    else if (arg == "--instance-seed")
+    {
+      options.instanceSeedProvided = true;
+      if (!parseUnsigned(value, options.instanceSeed))
+        return reportInvalidValue(arg, value, "an integer from 0 to 4294967295");
+    }
+    else if (arg == "--local-search")
+    {
+      options.localSearchProvided = true;
+      if (!parseInt(value, options.localSearchBudget) || options.localSearchBudget < 0)
+        return reportInvalidValue(arg, value, "a non-negative integer");
+    }
+    else if (arg == "--qap-target")
+    {
+      errno = 0;
+      char* end = nullptr;
+      options.qapTarget = std::strtoll(value.c_str(), &end, 10);
+      options.qapTargetProvided = true;
+      if (value.empty() || std::isspace(static_cast<unsigned char>(value[0])) || errno != 0 ||
+          *end != '\0' || options.qapTarget < 0 || options.qapTarget > 9007199254740991LL)
+        return reportInvalidValue(arg, value, "an integer from 0 to 9007199254740991");
     }
     else if (arg == "--data")
     {
@@ -1002,6 +1048,13 @@ int runGa(int argc, char *argv[])
     return cli.helpRequested ? EXIT_SUCCESS : EXIT_FAILURE;
   }
 
+  if ((cli.localSearchProvided || cli.qapTargetProvided || cli.facilitiesProvided || cli.instanceSeedProvided) &&
+      cli.mode != "P" && cli.mode != "p")
+  {
+    std::cerr << "QAP options apply only to mode P\n";
+    return EXIT_FAILURE;
+  }
+
   switch (cli.mode[0])
   {
     case 'd':
@@ -1052,6 +1105,58 @@ int runGa(int argc, char *argv[])
         printNQueensInput();
         NQueens queens;
         Population population(applyOverrides(make_nqueens_options(), cli), queens);
+        return runPopulation(population, cli);
+      }
+    case 'P':
+    case 'p':
+      {
+        std::unique_ptr<QuadraticAssignment> qap;
+        if (cli.dataPath.empty())
+          qap = std::make_unique<QuadraticAssignment>(QuadraticAssignment::gridInstance(
+             cli.facilities, cli.instanceSeed, cli.localSearchBudget, cli.qapTarget));
+        else
+        {
+          if (cli.facilitiesProvided || cli.instanceSeedProvided)
+            throw GAFatalException(__FILE__, __LINE__, "--facilities and --instance-seed cannot be combined with --data");
+          std::ifstream input(cli.dataPath);
+          if (!input) throw GAFatalException(__FILE__, __LINE__, "Cannot open QAP data file: " + cli.dataPath);
+          qap = std::make_unique<QuadraticAssignment>(QuadraticAssignment::read(input, cli.localSearchBudget,
+                                                                                cli.qapTarget));
+        }
+        qap->writeInput(std::cout);
+        if (cli.dataPath.empty()) std::cout << "  instance seed     : " << cli.instanceSeed << "\n\n";
+        Population population(applyOverrides(qap->recommendedSettings(), cli), *qap);
+        printGaParameters(population.settings());
+        const auto result = population.execute(shouldCaptureGenerations(cli));
+        const double bestCost = result.finalSummary.mostFit.front();
+        std::cout << "QAP result:\n  best cost         : " << bestCost
+                  << "\n  stop reason       : " << (result.solutionFound ? "target reached" :
+                       result.stalled ? "no new candidates accepted" : "evaluation budget exhausted");
+        if (qap->knownOptimum() >= 0)
+          std::cout << "\n  proven optimum    : " << qap->knownOptimum()
+                    << "\n  gap to optimum    : " << std::fixed << std::setprecision(2)
+                    << 100.0 * (bestCost - qap->knownOptimum()) / qap->knownOptimum()
+                    << "%" << std::defaultfloat << std::setprecision(6);
+        std::cout << "\n\n";
+        std::cout << "QAP search work:\n  fitness calls     : " << qap->fitnessCalls()
+                  << "\n  local swap probes : " << qap->localSearchProbes() << "\n\n";
+        std::ostringstream extra;
+        extra << "\"qap_search\": { \"local_search_budget\": " << qap->localSearchBudget()
+              << ", \"instance_seed\": ";
+        if (cli.dataPath.empty()) extra << cli.instanceSeed; else extra << "null";
+        extra << ", \"known_optimum\": ";
+        if (qap->knownOptimum() >= 0) extra << qap->knownOptimum(); else extra << "null";
+        extra
+              << ", \"local_swap_probes\": " << qap->localSearchProbes()
+              << ", \"fitness_calls\": " << qap->fitnessCalls() << " }";
+        return reportRun(population, result, cli, extra.str());
+      }
+    case 'B':
+    case 'b':
+      {
+        BinPacking packing;
+        packing.writeInput(std::cout);
+        Population population(applyOverrides(packing.recommendedSettings(), cli), packing);
         return runPopulation(population, cli);
       }
     case 'K':

@@ -23,6 +23,10 @@ If you are new to genetic algorithms, start with:
   key GA terms mapped to plain-language intuition
 - [lab_knapsack.md](lab_knapsack.md):
   guided first lab on binary decision vectors and penalties
+- [lab_packing.md](lab_packing.md):
+  2D packing with random keys, a feasible-layout decoder, and visual sheets
+- [lab_qap.md](lab_qap.md):
+  quadratic assignment, permutation operators, exact reference checks, and hybrid search
 - [lab_symbolic.md](lab_symbolic.md):
   guided lab on symbolic genes and exact-solution problems
 - [lab_numeric.md](lab_numeric.md):
@@ -57,6 +61,8 @@ Supported modes:
 - `T`: traveling salesman
 - `Q`: N-Queens
 - `K`: knapsack
+- `B`: 2D bin packing / guillotine cutting stock
+- `P`: quadratic assignment, with optional local swap improvement
 - `L`: Latin square
 - `G`: graph coloring
 - `M`: timetable scheduling

@@ -310,11 +310,11 @@
       <h1>GAK Run Viewer</h1>
       <p class="muted">
         Load a JSON report generated with <code>./GA &lt;mode&gt; --report-json ...</code>
-        and scrub through the best candidate found at each generation.
+        to see the final result. Move the generation slider back to explore the search history.
       </p>
       <p class="muted">
-        Custom visual rendering is currently supported for traveling salesman and
-        constraint-aware Sudoku. Other problems fall back to a generic gene view.
+        Custom views include routes, board problems, packing, quadratic assignment,
+        graph coloring, timetables, knapsack, and symbolic regression.
       </p>
     </section>
 
@@ -443,6 +443,12 @@
       if (firstVisualization && firstVisualization.type === "knapsack") {
         return "knapsack";
       }
+      if (firstVisualization && firstVisualization.type === "bin_packing") {
+        return "2D bin packing";
+      }
+      if (firstVisualization && firstVisualization.type === "quadratic_assignment") {
+        return "quadratic assignment";
+      }
       if (firstVisualization && firstVisualization.type === "graph_coloring") {
         return "graph coloring";
       }
@@ -480,12 +486,12 @@
     function loadReportFromText(text) {
       const parsed = parseReport(text);
       state.report = parsed;
-      state.generationIndex = 0;
       const reportCount = parsed.result.generation_reports.length;
+      state.generationIndex = Math.max(0, reportCount - 1);
       elements.slider.disabled = reportCount === 0;
       elements.slider.min = "0";
       elements.slider.max = String(Math.max(0, reportCount - 1));
-      elements.slider.value = "0";
+      elements.slider.value = String(state.generationIndex);
       render();
     }
 
@@ -494,6 +500,8 @@
         ["random seed", String(state.report.result.random_seed)],
         ["population", String(settings.number_of_individuals)],
         ["trials", String(settings.number_of_trials)],
+        ["termination", state.report.result.solution_found ? "problem target reached" :
+          state.report.result.stalled ? "no new candidates accepted" : "evaluation budget exhausted"],
         ["chromosome length", String(settings.chromosome_length)],
         ["base states", String(settings.base_states)],
         ["mutation", String(settings.bit_mutation_rate)],
@@ -614,6 +622,12 @@
         case "knapsack":
           renderKnapsack(visualization);
           break;
+        case "bin_packing":
+          renderBinPacking(visualization);
+          break;
+        case "quadratic_assignment":
+          renderQuadraticAssignment(visualization);
+          break;
         case "graph_coloring":
           renderGraphColoring(visualization);
           break;
@@ -652,6 +666,176 @@
       }
 
       elements.vizSurface.appendChild(wrapper);
+    }
+
+    function renderQuadraticAssignment(visualization) {
+      const assignment = visualization.assignment || [];
+      const n = assignment.length;
+      const wrapper = document.createElement("div");
+      wrapper.style.cssText = "width:100%;min-width:0";
+      const summary = document.createElement("p");
+      const coordinates = visualization.location_coordinates;
+      const hasGeometry = Array.isArray(coordinates) && coordinates.length === n &&
+        coordinates.every(point => Number.isFinite(point.x) && Number.isFinite(point.y));
+      const optimum = visualization.known_optimum;
+      const optimumNote = Number.isFinite(optimum) ? `Proven optimum: ${optimum}; ` +
+        (optimum > 0 ? `gap: ${(100 * (visualization.cost - optimum) / optimum).toFixed(2)}%. ` : "") : "";
+      summary.textContent = `Transport cost: ${visualization.cost}. ` +
+        optimumNote +
+        (visualization.target_cost === null ? "No target supplied. " : `Target: ${visualization.target_cost}. `) +
+        (hasGeometry ? "Actual grid locations; transport uses Manhattan distance. " :
+          "Locations are schematic: actual distances come from the input matrix. ") +
+        "Lines show every facility pair with nonzero flow, summing both directions; thicker lines mean more flow. " +
+        "Diagonal costs are included in the total.";
+      wrapper.appendChild(summary);
+      if (n > 1 && n <= 60) {
+        const canvas = document.createElement("canvas");
+        canvas.width = 900;
+        canvas.height = 600;
+        canvas.setAttribute("role", "img");
+        canvas.setAttribute("aria-label", "Facility assignments with costly transport connections highlighted");
+        const ctx = canvas.getContext("2d");
+        ctx.fillStyle = "#fff";
+        ctx.fillRect(0, 0, 900, 600);
+        let points = Array.from({ length: n }, (_, i) => {
+          const angle = 2 * Math.PI * i / n - Math.PI / 2;
+          return { x: 450 + 350 * Math.cos(angle), y: 300 + 235 * Math.sin(angle) };
+        });
+        if (hasGeometry) {
+          const minX = Math.min(...coordinates.map(point => point.x));
+          const maxX = Math.max(...coordinates.map(point => point.x));
+          const minY = Math.min(...coordinates.map(point => point.y));
+          const maxY = Math.max(...coordinates.map(point => point.y));
+          const scale = Math.min(700 / Math.max(1, maxX - minX), 440 / Math.max(1, maxY - minY));
+          points = coordinates.map(point => ({
+            x: 450 + (point.x - (minX + maxX) / 2) * scale,
+            y: 300 + (point.y - (minY + maxY) / 2) * scale
+          }));
+        }
+        const links = [];
+        for (let a = 0; a < n; a++) for (let b = a + 1; b < n; b++) {
+          const forward = visualization.flow[a][b], reverse = visualization.flow[b][a];
+          const cost = forward * visualization.distance[assignment[a]][assignment[b]] +
+            reverse * visualization.distance[assignment[b]][assignment[a]];
+          if (forward + reverse > 0) links.push({ a, b, flow: forward + reverse, cost });
+        }
+        links.sort((a, b) => b.cost - a.cost || a.a - b.a || a.b - b.b);
+        const maxCost = Math.max(1, ...links.map(link => link.cost));
+        const maxFlow = Math.max(1, ...links.map(link => link.flow));
+        // Paint inexpensive links first so the costly ones remain visible.
+        links.slice().reverse().forEach(link => {
+          const a = points[assignment[link.a]], b = points[assignment[link.b]];
+          ctx.strokeStyle = `hsla(${145 * (1 - link.cost / maxCost)}, 55%, 42%, 0.6)`;
+          ctx.lineWidth = 1 + 6 * link.flow / maxFlow;
+          ctx.beginPath();
+          ctx.moveTo(a.x, a.y);
+          ctx.lineTo(b.x, b.y);
+          ctx.stroke();
+        });
+        assignment.forEach((location, facility) => {
+          const point = points[location];
+          ctx.fillStyle = `hsl(${(facility * 137.508) % 360}, 48%, 76%)`;
+          ctx.beginPath();
+          ctx.arc(point.x, point.y, 19, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.strokeStyle = "#1d1b18";
+          ctx.lineWidth = 1;
+          ctx.stroke();
+          ctx.fillStyle = "#1d1b18";
+          ctx.font = "bold 14px Georgia, serif";
+          ctx.textAlign = "center";
+          ctx.textBaseline = "middle";
+          ctx.fillText(`F${facility + 1}`, point.x, point.y);
+          ctx.font = "12px Georgia, serif";
+          ctx.fillText(`L${location + 1}`, point.x, point.y + 31);
+        });
+        wrapper.appendChild(canvas);
+      }
+      const list = document.createElement("p");
+      list.textContent = assignment.map((location, facility) => `F${facility + 1} → L${location + 1}`).join("; ");
+      wrapper.appendChild(list);
+      elements.vizSurface.appendChild(wrapper);
+    }
+
+    function renderBinPacking(visualization) {
+      const { sheet_width: width, sheet_height: height, sheet_count: count } = visualization;
+      const placements = visualization.placements || [];
+      if (!(width > 0 && height > 0 && Number.isInteger(count) && count > 0)) {
+        renderGenericGenes([]);
+        return;
+      }
+      const stockArea = count * width * height;
+      const summary = document.createElement("p");
+      summary.textContent = `${count} sheets | area lower bound: ${visualization.lower_bound} | ` +
+        `${(100 * visualization.total_part_area / stockArea).toFixed(1)}% utilization | ` +
+        `${stockArea - visualization.total_part_area} unused area. ` +
+        "Hatched regions are unused stock; colors identify the same part across generations.";
+      elements.vizSurface.appendChild(summary);
+
+      const grid = document.createElement("div");
+      grid.style.cssText = "width:100%;min-width:0;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,280px),1fr));gap:20px";
+      for (let sheet = 0; sheet < count; sheet++) {
+        const card = document.createElement("section");
+        const parts = placements.filter(part => part.sheet === sheet);
+        const used = parts.reduce((sum, part) => sum + part.width * part.height, 0);
+        const heading = document.createElement("h3");
+        heading.textContent = `Sheet ${sheet + 1}: ${(100 * used / (width * height)).toFixed(1)}% used`;
+        card.appendChild(heading);
+
+        const canvas = document.createElement("canvas");
+        const scale = Math.min(550 / width, 420 / height);
+        const padding = 12;
+        canvas.width = Math.ceil(width * scale) + padding * 2;
+        canvas.height = Math.ceil(height * scale) + padding * 2;
+        canvas.setAttribute("role", "img");
+        canvas.setAttribute("aria-label", `Sheet ${sheet + 1}, ${width} by ${height}, ${parts.length} parts`);
+        const ctx = canvas.getContext("2d");
+        ctx.translate(padding, padding);
+        ctx.fillStyle = "#f3efe7";
+        ctx.fillRect(0, 0, width * scale, height * scale);
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(0, 0, width * scale, height * scale);
+        ctx.clip();
+        ctx.strokeStyle = "#d8d0c3";
+        ctx.lineWidth = 1;
+        for (let x = -height * scale; x < width * scale; x += 12) {
+          ctx.beginPath();
+          ctx.moveTo(x, 0);
+          ctx.lineTo(x + height * scale, height * scale);
+          ctx.stroke();
+        }
+        ctx.restore();
+        parts.forEach(part => {
+          const x = part.x * scale, y = part.y * scale;
+          const w = part.width * scale, h = part.height * scale;
+          ctx.fillStyle = `hsl(${(part.part * 137.508) % 360}, 48%, 76%)`;
+          ctx.fillRect(x, y, w, h);
+          ctx.strokeStyle = "#fff";
+          ctx.lineWidth = 2;
+          ctx.strokeRect(x, y, w, h);
+          ctx.fillStyle = "#1d1b18";
+          ctx.textAlign = "center";
+          ctx.textBaseline = "middle";
+          ctx.font = "bold 16px Georgia, serif";
+          if (w >= 38 && h >= 22) ctx.fillText(`${part.part + 1}${part.rotated ? " R" : ""}`, x + w / 2, y + h / 2);
+          if (w >= 70 && h >= 54) {
+            ctx.font = "13px Georgia, serif";
+            ctx.fillText(`${part.width} × ${part.height}`, x + w / 2, y + h / 2 + 20);
+          }
+        });
+        ctx.strokeStyle = "#6a655d";
+        ctx.lineWidth = 1;
+        ctx.strokeRect(0, 0, width * scale, height * scale);
+        card.appendChild(canvas);
+        const labels = document.createElement("p");
+        labels.style.cssText = "font-size:13px;color:var(--muted)";
+        labels.textContent = parts.map(part => `#${part.part + 1}: ${part.width}×${part.height}` +
+          ` at (${part.x},${part.y})${part.rotated ? " rotated" : ""}`).join("; ");
+        card.appendChild(labels);
+        grid.appendChild(card);
+      }
+      elements.vizSurface.appendChild(grid);
     }
 
     function renderTravelingSalesman(visualization) {

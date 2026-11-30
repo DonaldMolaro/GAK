@@ -72,7 +72,7 @@ expect 1 "GA: Deletion mode replaces no individuals" "a population too small for
 expect 1 "GA: TravelingSalesman grid is too small" "a TSP grid too small for its cities" -- $GA T --grid 3
 
 # --- every mode runs ------------------------------------------------------
-for mode in D 6 A S T Q K L G M U C; do
+for mode in D 6 A S T Q K L G M U C B P; do
   expect 0 "GA parameters:" "mode $mode runs" -- $GA "$mode" --seed 1 --population 24 --trials 120
 done
 expect 0 "Operation             :: " "--show-settings prints the settings report" -- \
@@ -85,6 +85,34 @@ expect 0 "mutation          : 0.123" "--mutation is applied" -- \
   $GA K --seed 1 --population 12 --trials 24 --mutation 0.123
 expect 0 "crossover         : 0.456" "--crossover is applied" -- \
   $GA K --seed 1 --population 12 --trials 24 --crossover 0.456
+expect 1 "Invalid value for --local-search" "negative QAP search budgets are rejected" -- $GA P --local-search -1
+expect 1 "Invalid value for --facilities" "QAP facility count must be in range" -- $GA P --facilities 1
+expect 1 "Invalid value for --instance-seed" "QAP instance seed must be unsigned" -- $GA P --instance-seed -1
+expect 1 "Invalid value for --qap-target" "out-of-range QAP targets are rejected" -- $GA P --qap-target 9007199254740992
+expect 1 "Invalid value for --qap-target" "noninteger QAP targets are rejected" -- $GA P --qap-target 1.5
+expect 1 "apply only to mode P" "QAP options must not be silently ignored in other modes" -- $GA K --local-search 10
+expect 1 "Cannot open QAP data file" "missing QAP files are reported" -- $GA P --data "$WORK/missing.dat"
+expect 0 "facilities        : 36" "QAP defaults to a larger instance" -- $GA P --seed 7 --population 12 --trials 24
+expect 0 "facilities        : 16" "QAP facility count can be changed" -- $GA P --facilities 16 --seed 7 --population 12 --trials 24
+printf '2\n0 5\n2 0\n0 3\n7 0\n' > "$WORK/tiny.dat"
+expect 1 "cannot be combined with --data" "QAP generation flags must not be silently ignored for loaded data" -- \
+  $GA P --data "$WORK/tiny.dat" --facilities 16
+expect 0 "none (budget-limited search)" "loaded QAP data has no invented optimum" -- \
+  $GA P --data "$WORK/tiny.dat" --seed 1 --population 12 --trials 24
+expect 0 "local swap probes" "QAP hybrid mode runs and exports work counts" -- \
+  $GA P --seed 1 --population 24 --trials 240 --local-search 20 --report-json "$WORK/p.json"
+expect 0 "evaluation budget exhausted" "An unsolved QAP run reports why it stopped" -- \
+  $GA P --seed 7 --population 24 --trials 120
+expect 0 "target reached" "A solved QAP run reports success" -- \
+  $GA P --data "$WORK/tiny.dat" --qap-target 29 --seed 1 --population 12 --trials 24
+checks=$((checks + 1))
+grep -qF '"type": "quadratic_assignment"' "$WORK/p.json" || fail "QAP reports should contain layout frames"
+checks=$((checks + 1))
+grep -qF '"qap_search": { "local_search_budget": 20' "$WORK/p.json" || fail "QAP reports should record hybrid work separately"
+expect 0 "target cost       : 29" "loaded QAP target is explicit" -- \
+  $GA P --data "$WORK/tiny.dat" --qap-target 29 --seed 1 --population 12 --trials 24
+printf '2\n0 5 2\n' > "$WORK/bad-qap.dat"
+expect 1 "two complete integer matrices" "truncated QAP files fail cleanly" -- $GA P --data "$WORK/bad-qap.dat"
 expect 0 "population        : 12" "--population is applied" -- \
   $GA K --seed 1 --population 12 --trials 24
 expect 0 "trials            : 24" "--trials is applied" -- \
@@ -142,6 +170,13 @@ checks=$((checks + 1))
 ! grep -qF '"type": "regression_sample"' "$WORK/r0.json" || fail "--samples 0 should record no samples"
 expect 0 "" "--samples works in other modes" -- \
   $GA Q --seed 1 --population 24 --trials 120 --samples 3 --report-json "$WORK/q.json"
+expect 0 "Packing: sheets=" "mode B exports packing reports" -- \
+  $GA B --seed 1 --population 24 --trials 120 --report-json "$WORK/b.json" --report-csv "$WORK/b.csv"
+checks=$((checks + 1))
+grep -qF '"type": "bin_packing"' "$WORK/b.json" || fail "mode B should export positioned rectangles"
+checks=$((checks + 1))
+head -n 1 "$WORK/b.csv" | grep -qx "generation,evaluations,best_fitness,worst_fitness" ||
+  fail "mode B should export a generation trace"
 checks=$((checks + 1))
 grep -qF '{ "rank": 23, "fitness": ' "$WORK/q.json" || fail "--samples 3 should sample the worst member (rank 23 of 24)"
 checks=$((checks + 1))

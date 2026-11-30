@@ -113,6 +113,10 @@ Available modes:
   8 queens constraint satisfaction
 - `K`
   Knapsack combinatorial optimization
+- `B`
+  2D bin packing with a guillotine decoder, rotation, and sheet visualization
+- `P`
+  Quadratic assignment with permutation operators and optional local swap search
 - `L`
   Latin square symbolic constraint satisfaction
 - `G`
@@ -127,6 +131,22 @@ Available modes:
   Symbolic regression: discover a formula that fits a CSV of measured points (`./GA R --data data/pendulum.csv`)
 
 ### Example mode reference
+
+`P` assigns facilities to locations to minimize total flow-distance cost. Run
+`./GA P --seed 7 --local-search 50` from `examples/` for a generated 36-facility
+instance with a known optimum and a 100,000-evaluation budget. Use
+`--facilities N` to change the size and `--instance-seed N` to change the problem
+independently of the GA seed. `--data PATH` loads QAPLIB
+matrix files. The [QAP lab](examples/lab_qap.md) explains the objective,
+exact reference tests, work accounting, benchmark inputs, and viewer.
+
+`B` evolves rectangle priorities and rotation choices for identical stock
+sheets. A deterministic decoder builds feasible guillotine layouts. The
+objective minimizes sheet count; reaching the area lower bound certifies that
+count as optimal. Export a run with
+`./GA B --seed 1 --report-json /tmp/packing.json` from `examples/`, then load
+the report into `examples/viewer.html`. See the
+[packing lab](examples/lab_packing.md) for the encoding, objective, and limits.
 
 The example runner is meant to be both a demo and a set of working reference
 problems. These are the most useful things to know before you run a mode.
