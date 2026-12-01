@@ -402,3 +402,6 @@ Removed:
   Known limitations and the hard limits built into the code
 - [docs/WHITE_PAPER.md](docs/WHITE_PAPER.md)
   Design rationale, architecture and roadmap
+- [docs/THESIS.md](docs/THESIS.md)
+  Thesis-style paper: research questions, experiments and results on
+  reproducibility, representation, symbolic regression and performance
