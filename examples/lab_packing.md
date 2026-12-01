@@ -2,7 +2,7 @@
 
 ## Goal
 
-Pack twelve rectangular parts onto as few identical 10-by-10 sheets as
+Pack 22 rectangular parts onto as few identical 20-by-20 sheets as
 possible. Learn how a GA can search construction decisions while a deterministic
 decoder guarantees feasibility.
 
@@ -20,11 +20,11 @@ generations; `R` marks a 90-degree rotation. Hatched areas are unused stock.
 
 ## Representation
 
-The demo uses 24 fixed-length, 256-state genes for 12 parts:
+The demo uses 44 fixed-length, 256-state genes for 22 parts:
 
-- Genes 0..11 are placement priorities, one per part. Lower values go first;
+- Genes 0..21 are placement priorities, one per part. Lower values go first;
   equal values are ordered by part ID.
-- Genes 12..23 are rotation choices. Values below 128 prefer the original
+- Genes 22..43 are rotation choices. Values below 128 prefer the original
   orientation; values 128..255 prefer a 90-degree rotation.
 
 These are integer random keys, not a list of part IDs. Sorting priorities
@@ -33,7 +33,8 @@ or omit a part, and mutation does not need a repair step. The standard engine
 operators can therefore be used directly.
 
 If only one orientation can fit an empty sheet, the decoder enforces that
-orientation. Callers may disable rotation through the `BinPacking` constructor.
+orientation. `--no-rotation` (or the `BinPacking` constructor's `allowRotation`
+argument) turns rotation off; the rotation genes are then ignored.
 
 ## Feasible Layout Decoder
 
@@ -67,17 +68,21 @@ sheet, encouraging consolidation onto earlier sheets. It can never outweigh
 one extra sheet. Total unused area is fixed once sheet count is fixed, so it
 would provide no additional guidance by itself.
 
-For the supplied parts:
+For the built-in parts:
 
 ```text
-total part area = 172
-sheet area      = 100
-area lower bound = ceil(172 / 100) = 2 sheets
+total part area  = 1137
+sheet area       = 400
+area lower bound = ceil(1137 / 400) = 3 sheets
 ```
 
-Any feasible two-sheet packing therefore proves an optimal sheet count, with
-28 area units unused. `hasReachedSolution()` stops the run when this bound is
+Any feasible three-sheet packing therefore proves an optimal sheet count, with
+63 area units unused. `hasReachedSolution()` stops the run when this bound is
 reached. It does not claim that the secondary objective is optimal.
+
+The instance was made by cutting three 20-by-20 sheets into pieces with
+straight end-to-end cuts and removing two small pieces, so a three-sheet
+layout exists. It is rarely found by chance: random layouts need four sheets.
 
 The area bound can be unattainable: two 2-by-2 squares cannot share a 3-by-3
 sheet even though their total area is only 8. A run that does not reach the
@@ -88,27 +93,50 @@ bound stops at its evaluation budget without an optimality certificate.
 Compare several seeds before judging a parameter choice:
 
 ```sh
-./sweep_runs.sh B /tmp/packing-seeds 1 2 3 4 5 -- --population 24 --trials 1200
+./sweep_runs.sh B /tmp/packing-seeds 1 2 3 4 5 6 7 8 9 10 -- --population 24 --trials 1200
 ./GA B --seed 7 --population 24 --trials 1200 --mutation 0.01 --report-json /tmp/packing-low.json
 ./GA B --seed 7 --population 24 --trials 1200 --mutation 0.10 --report-json /tmp/packing-high.json
+./GA B --seed 7 --no-rotation --report-json /tmp/packing-fixed.json
+./GA B --seed 7 --data data/packing_small.parts --report-json /tmp/packing-small.json
 ```
 
-Record sheets used, evaluations, and whether the lower bound was reached.
-Early success can occur in generation zero; that is a valid result, not a
-missing evolution trace. Use a smaller population or a harder part list to
-observe longer searches.
+Record sheets used, evaluations, and whether the lower bound was reached. For
+reference, a 10-seed check (seeds 1 to 10) gave:
+
+| Settings | Bound in generation 0 | Bound reached | Generations (median) |
+|---|---|---|---|
+| defaults (population 100, 12,000 trials) | 0 / 10 | 10 / 10 | 22 |
+| population 24, 1,200 trials, mutation 0.01 | 0 / 10 | 3 / 10 | budget |
+| population 24, 1,200 trials, mutation 0.10 | 0 / 10 | 4 / 10 | budget |
+| defaults with `--no-rotation` | 4 / 10 | 10 / 10 | 2 |
+
+`data/packing_small.parts` is the earlier 12-part demo on 10-by-10 sheets. Its
+random layouts usually fit on the two-sheet bound already, so the run stops in
+generation zero: a valid result, but one with nothing left to evolve.
 
 Questions:
 
-- How often does the initial population already contain a two-sheet layout?
+- Why does turning rotation off make this instance easier, not harder?
 - Do higher mutation rates improve success across seeds?
-- What changes when rotation is disabled?
+- How often does the initial population already contain a four-sheet
+  layout, and how far is it from three?
 - Can a different split rule improve results without changing the GA engine?
 - How does the identity-priority baseline compare to evolved candidates?
 
 ## Custom Instances And Limits
 
-The example class accepts custom instances in C++:
+Mode `B` reads a parts file with `--data`: a `sheet WIDTH HEIGHT` line, then
+one `WIDTH HEIGHT [COUNT]` line per part type, with `#` comments:
+
+```text
+sheet 10 10
+6 4 2      # two 6 x 4 parts
+3 2
+```
+
+`data/packing_tight.parts` holds the built-in instance and
+`data/packing_small.parts` the 12-part one. The class also accepts custom
+instances in C++:
 
 ```cpp
 BinPacking problem(12, 8, {{6, 4}, {3, 8}, {4, 4}, {2, 3}}, true);
@@ -119,8 +147,7 @@ Population engine(settings, problem);
 auto result = engine.execute(true);
 ```
 
-The `B` CLI mode uses the built-in instance. File-based packing inputs are
-not implemented. Dimensions must be positive integers, and each part must fit
+Dimensions must be positive integers, and each part must fit
 an empty sheet in at least one permitted orientation. The two-gene encoding
 supports up to 1024 parts within the engine's 2048-gene limit.
 
@@ -137,6 +164,6 @@ make -C examples course-check
 ./check_labs.sh packing
 ```
 
-The example unit tests verify a known two-sheet layout, rotation and rejection
-rules, bounds, non-overlap, part conservation after variation, reproducible runs,
+The example unit tests verify a known two-sheet layout of the 12-part instance,
+the parts-file reader and its errors, rotation and rejection rules, bounds, non-overlap, part conservation after variation, reproducible runs,
 and the early solution hook. CLI tests also exercise mode `B`.

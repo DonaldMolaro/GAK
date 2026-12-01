@@ -2081,9 +2081,56 @@ void expect_legal_packing(const BinPacking& problem, const BaseString& genes)
     }
 }
 
+// The 12-part instance (data/packing_small.parts), whose layouts the tests
+// below know by hand.
+BinPacking smallPacking()
+{
+  return BinPacking(10, 10, {{6, 4}, {4, 3}, {5, 2}, {6, 3}, {4, 4}, {3, 2},
+                             {6, 4}, {4, 3}, {5, 2}, {6, 3}, {4, 4}, {3, 2}});
+}
+
+void test_bin_packing_parts_files()
+{
+  std::istringstream file("# comment\n\nsheet 10 10   # stock\n6 4\n4 3 2\n");
+  BinPacking loaded = BinPacking::read(file, "p.parts");
+  expect_true(loaded.sheetWidth() == 10 && loaded.parts().size() == 3 && loaded.parts()[2].width == 4 &&
+              loaded.totalArea() == 48,
+              "A parts file should give the sheet and expand part counts");
+  BinPacking builtIn;
+  expect_true(builtIn.parts().size() == 22 && builtIn.totalArea() == 1137 && builtIn.areaLowerBound() == 3,
+              "The built-in instance should be the 22-part, three-sheet one");
+  struct Bad { const char* text; const char* error; };
+  const Bad bad[] = {
+    {"6 4\n", "p.parts:1: expected 'sheet WIDTH HEIGHT' first"},
+    {"sheet 10\n6 4\n", "p.parts:1: expected 'sheet WIDTH HEIGHT' first"},
+    {"sheet 10 10\n6\n", "p.parts:2: expected 'WIDTH HEIGHT [COUNT]'"},
+    {"sheet 10 10\n6 4 0\n", "p.parts:2: count must be positive"},
+    {"sheet 10 10\n6 4 2 x\n", "p.parts:2: unexpected text"},
+    {"sheet 10 10\n1 1 1025\n", "p.parts:2: more than 1024 parts"},
+    {"sheet 10 10\n", "no parts listed"},
+    {"", "no 'sheet WIDTH HEIGHT' line"},
+    {"sheet 10 10\n11 11\n", "fit on a sheet"},
+  };
+  for (const Bad& entry : bad)
+  {
+    std::istringstream in(entry.text);
+    std::string message;
+    try
+    {
+      BinPacking::read(in, "p.parts");
+    }
+    catch (const GAFatalException& error)
+    {
+      message = error.what();
+    }
+    expect_true(message.find(entry.error) != std::string::npos,
+                std::string("Parts file should be rejected with: ") + entry.error);
+  }
+}
+
 void test_bin_packing_decoder_and_objective()
 {
-  BinPacking packing;
+  BinPacking packing = smallPacking();
   auto settings = packing.recommendedSettings();
   Population population(settings, packing);
   BaseString genes(settings.chromosomeLength, settings.baseStates);
@@ -2152,7 +2199,7 @@ void test_bin_packing_validation_and_evolution()
     const int large = std::numeric_limits<int>::max();
     BinPacking p(large, large, {{large, large}, {large, large}, {large, large}});
   }, "Packing should reject area totals that would overflow");
-  BinPacking packing;
+  BinPacking packing = smallPacking();
   auto settings = packing.recommendedSettings();
   for (int failure = 0; failure < 4; ++failure)
   {
@@ -2248,7 +2295,12 @@ void test_qap_objective_delta_and_exact_reference()
   demo.writeInput(input);
   expect_contains(json.str(), "\"type\": \"quadratic_assignment\"", "QAP should export a typed visual frame");
   expect_contains(json.str(), "\"cost\": 180", "QAP visualization should export exact costs");
-  expect_contains(json.str(), "\"distance\": [", "QAP visualization should carry actual matrix distances");
+  expect_true(json.str().find("\"flow\"") == std::string::npos,
+              "QAP frames should not repeat the matrices");
+  std::ostringstream instance;
+  demo.writeInstanceJson(instance);
+  expect_contains(instance.str(), "\"flow\": [[0,9,1,0,2,0,0,4],", "QAP instance JSON should carry the flow matrix");
+  expect_contains(instance.str(), "\"distance\": [[0,1,2,3,1,2,3,4],", "QAP instance JSON should carry the distance matrix");
   expect_contains(printed.str(), "1->1", "QAP should print one-based facility-to-location assignments");
   expect_contains(input.str(), "local search", "QAP should print the hybrid search budget before execution");
 }
@@ -2366,9 +2418,9 @@ void test_generated_qap_instances()
   std::iota(identity.begin(), identity.end(), 0);
   const auto genes = qapGenes(identity);
   std::ostringstream a, b, c;
-  first.writeVisualizationJson(genes, a);
-  second.writeVisualizationJson(genes, b);
-  different.writeVisualizationJson(genes, c);
+  first.writeInstanceJson(a);
+  second.writeInstanceJson(b);
+  different.writeInstanceJson(c);
   expect_true(a.str() == b.str() && a.str() != c.str(),
               "Instance seeds must reproduce matrices independently of GA seeds");
   expect_contains(a.str(), "\"location_coordinates\": [{\"x\":0,\"y\":0}",
@@ -2400,6 +2452,7 @@ int main()
   test_qap_loader_and_errors();
   test_qap_operators_hybrid_and_reproducibility();
   test_generated_qap_instances();
+  test_bin_packing_parts_files();
   test_bin_packing_decoder_and_objective();
   test_bin_packing_validation_and_evolution();
   test_dome_fitness();

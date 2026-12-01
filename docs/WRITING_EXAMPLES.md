@@ -162,6 +162,8 @@ Examples in this repo:
 - `Timetable`
 - `Sudoku`
 - `SudokuConstrained`
+- `BinPacking` (when the area lower bound is reached)
+- `QuadraticAssignment` (when a target cost is set)
 
 Those problems implement:
 
