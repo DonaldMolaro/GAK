@@ -145,8 +145,19 @@ Results, benchmarks and the reasoning behind the defaults are in
   (`U`) shows what the generic operators cannot do; the constraint-aware
   version (`C`) gets much closer, but in an 8-seed sweep it scored 496–504
   of the 513 a solution scores, without solving it.
-- **The problem inputs are fixed in code** (the Sudoku puzzle, the graph, the
-  timetable, the knapsack items); only mode `R` reads data from a file.
+- **Bin packing (`B`) uses one fixed layout rule**: parts go first-fit into
+  the first free rectangle, split the same way every time, with zero kerf and
+  identical sheets. Some packings, even guillotine ones, cannot be produced
+  by it. Reaching the area lower bound proves the sheet count optimal; any
+  other result has no optimality guarantee.
+- **Quadratic assignment (`P`) is budget-limited.** The default 36-facility
+  instance ends well above its proven optimum: seeds 1–5 finished 40–80%
+  above it with the default settings and 42–68% above with
+  `--local-search 50`. Loaded QAPLIB files
+  have no target or known optimum unless `--qap-target` is given.
+- **Most problem inputs are fixed in code** (the Sudoku puzzle, the graph, the
+  timetable, the knapsack items). Modes `R`, `B` and `P` read data from a
+  file with `--data`.
 
 ## Tooling
 

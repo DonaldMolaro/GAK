@@ -1,0 +1,10 @@
+# The original 12-part demo: two copies of six part types on 10 x 10 stock.
+# Total part area 172, so at least two sheets; random layouts usually
+# already fit on two, so the GA has nothing left to do.
+sheet 10 10
+6 4 2
+4 3 2
+5 2 2
+6 3 2
+4 4 2
+3 2 2

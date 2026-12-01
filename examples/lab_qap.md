@@ -167,8 +167,9 @@ the current cost. Loaded matrix files without coordinates use a schematic
 circle: screen distances then do not represent actual matrix distances. The
 total objective includes every pair and diagonal, even when an interaction is
 not drawn. For more than 60 facilities the viewer shows assignments as text
-instead of a crowded network. Full matrices are included per exported frame,
-so large instances and long runs can generate large reports.
+instead of a crowded network. The matrices and coordinates are written once per
+report (`result.qap_instance`); each frame holds only the assignment and its
+cost, so the default 36-facility run writes about 0.8 MB.
 
 Reports open on the final snapshot. Move the generation slider to zero to
 inspect the initial random population, then scrub forward to see convergence.

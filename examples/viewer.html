@@ -693,7 +693,10 @@
       const wrapper = document.createElement("div");
       wrapper.style.cssText = "width:100%;min-width:0";
       const summary = document.createElement("p");
-      const coordinates = visualization.location_coordinates;
+      // Fixed instance data is written once per report (result.qap_instance);
+      // reports from before that change carry it in every frame.
+      const instance = (state.report && state.report.result && state.report.result.qap_instance) || {};
+      const coordinates = instance.location_coordinates || visualization.location_coordinates;
       const hasGeometry = Array.isArray(coordinates) && coordinates.length === n &&
         coordinates.every(point => Number.isFinite(point.x) && Number.isFinite(point.y));
       const optimum = visualization.known_optimum;
@@ -731,11 +734,13 @@
             y: 300 + (point.y - (minY + maxY) / 2) * scale
           }));
         }
+        const flow = instance.flow || visualization.flow;
+        const distance = instance.distance || visualization.distance;
         const links = [];
-        for (let a = 0; a < n; a++) for (let b = a + 1; b < n; b++) {
-          const forward = visualization.flow[a][b], reverse = visualization.flow[b][a];
-          const cost = forward * visualization.distance[assignment[a]][assignment[b]] +
-            reverse * visualization.distance[assignment[b]][assignment[a]];
+        for (let a = 0; flow && distance && a < n; a++) for (let b = a + 1; b < n; b++) {
+          const forward = flow[a][b], reverse = flow[b][a];
+          const cost = forward * distance[assignment[a]][assignment[b]] +
+            reverse * distance[assignment[b]][assignment[a]];
           if (forward + reverse > 0) links.push({ a, b, flow: forward + reverse, cost });
         }
         links.sort((a, b) => b.cost - a.cost || a.a - b.a || a.b - b.b);

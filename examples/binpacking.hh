@@ -1,6 +1,7 @@
 #pragma once
 
 #include <iosfwd>
+#include <string>
 #include <vector>
 
 #include "population.hh"
@@ -10,7 +11,11 @@
 class BinPacking : public PopulationProblem
 {
 public:
-   struct Part { int width; int height; };
+   struct Part
+   {
+      int width;
+      int height;
+   };
    struct Placement
    {
       int part;
@@ -29,8 +34,12 @@ public:
 
    static constexpr int kGeneStates = 256;
    BinPacking();
-   BinPacking(int sheetWidth, int sheetHeight, std::vector<Part> parts,
-              bool allowRotation = true);
+   BinPacking(int sheetWidth, int sheetHeight, std::vector<Part> parts, bool allowRotation = true);
+   // The built-in instance, with rotation optionally disabled.
+   explicit BinPacking(bool allowRotation);
+   // A parts file: a "sheet WIDTH HEIGHT" line, then one "WIDTH HEIGHT
+   // [COUNT]" line per part type. Blank lines and text after '#' are ignored.
+   static BinPacking read(std::istream& input, const std::string& source, bool allowRotation = true);
 
    Population::Settings recommendedSettings() const;
    void validatePopulation(const Population& population) const override;

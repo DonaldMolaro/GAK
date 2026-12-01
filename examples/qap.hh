@@ -2,6 +2,8 @@
 
 #include <cstdint>
 #include <iosfwd>
+#include <memory>
+#include <utility>
 #include <vector>
 
 #include "base.hh"
@@ -16,21 +18,24 @@ public:
    // flow can simultaneously be placed at the minimum nonzero distance (1).
    static QuadraticAssignment gridInstance(int facilities, unsigned int instanceSeed,
                                            int localSearchBudget = 0, long long targetCost = -1);
-   QuadraticAssignment(Matrix flow, Matrix distance, int localSearchBudget = 0,
-                       long long targetCost = -1);
+   QuadraticAssignment(Matrix flow, Matrix distance, int localSearchBudget = 0, long long targetCost = -1);
    // QAPLIB whitespace format: n, then n*n flow entries, then n*n distances.
-   static QuadraticAssignment read(std::istream& input, int localSearchBudget = 0,
-                                   long long targetCost = -1);
+   static QuadraticAssignment read(std::istream& input, int localSearchBudget = 0, long long targetCost = -1);
    Population::Settings recommendedSettings() const;
    void validatePopulation(const Population& population) const override;
    double evaluateFitness(const BaseString& genes) override;
    bool hasReachedSolution(const Population&, const BaseString& genes, double) const override;
    std::unique_ptr<Chromosome> initializeCandidate(Population& population) override;
    std::pair<std::unique_ptr<Chromosome>, std::unique_ptr<Chromosome>>
-      mateCandidates(Population& population, Chromosome& mother, Chromosome& father) override;
+   mateCandidates(Population& population, Chromosome& mother, Chromosome& father) override;
    void mutateCandidate(Population& population, Chromosome& chromosome) override;
    void printCandidate(const BaseString& genes, std::ostream& out) const override;
+   // One frame: the assignment and its cost. The matrices do not change
+   // during a run, so they are written once, by writeInstanceJson.
    void writeVisualizationJson(const BaseString& genes, std::ostream& out) const override;
+   // The fixed instance data: location coordinates (empty for loaded files)
+   // and the flow and distance matrices.
+   void writeInstanceJson(std::ostream& out) const;
    void writeInput(std::ostream& out) const;
 
    long long cost(const BaseString& genes) const;

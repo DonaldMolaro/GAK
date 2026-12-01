@@ -111,8 +111,14 @@ checks=$((checks + 1))
 grep -qF '"type": "quadratic_assignment"' "$WORK/p.json" || fail "QAP reports should contain layout frames"
 checks=$((checks + 1))
 grep -qF '"qap_search": { "local_search_budget": 20' "$WORK/p.json" || fail "QAP reports should record hybrid work separately"
+checks=$((checks + 1))
+[ "$(grep -o '"flow"' "$WORK/p.json" | wc -l)" -eq 1 ] && grep -qF '"qap_instance": { "location_coordinates": [' "$WORK/p.json" ||
+  fail "QAP reports should write the instance matrices once, not in every frame"
 expect 0 "target cost       : 29" "loaded QAP target is explicit" -- \
   $GA P --data "$WORK/tiny.dat" --qap-target 29 --seed 1 --population 12 --trials 24
+printf '3\n0 1234 567\n1234 0 891\n567 891 0\n0 1009 2003\n1009 0 3001\n2003 3001 0\n' > "$WORK/big-qap.dat"
+expect 0 "best cost         : 9462692" "large QAP costs print as exact integers" -- \
+  $GA P --data "$WORK/big-qap.dat" --seed 1 --population 12 --trials 120
 printf '2\n0 5 2\n' > "$WORK/bad-qap.dat"
 expect 1 "two complete integer matrices" "truncated QAP files fail cleanly" -- $GA P --data "$WORK/bad-qap.dat"
 expect 0 "population        : 12" "--population is applied" -- \
@@ -190,6 +196,17 @@ expect 0 "Packing: sheets=" "mode B exports packing reports" -- \
   $GA B --seed 1 --population 24 --trials 120 --report-json "$WORK/b.json" --report-csv "$WORK/b.csv"
 checks=$((checks + 1))
 grep -qF '"type": "bin_packing"' "$WORK/b.json" || fail "mode B should export positioned rectangles"
+expect 0 "area lower bound  : 3 sheets" "mode B defaults to the 22-part instance" -- \
+  $GA B --seed 1 --population 24 --trials 120
+expect 0 "parts             : 12" "mode B reads a parts file" -- \
+  $GA B --data data/packing_small.parts --seed 1 --population 24 --trials 120
+expect 0 "rotation          : disabled" "--no-rotation is applied" -- \
+  $GA B --no-rotation --seed 1 --population 24 --trials 120
+expect 1 "--no-rotation applies only to mode B" "--no-rotation is rejected elsewhere" -- $GA K --no-rotation
+printf 'sheet 10 10\n4 3 0\n' > "$WORK/bad.parts"
+expect 1 "bad.parts:2: count must be positive" "bad parts files fail with their line" -- \
+  $GA B --data "$WORK/bad.parts"
+expect 1 "Cannot open parts file" "missing parts files are reported" -- $GA B --data "$WORK/missing.parts"
 checks=$((checks + 1))
 head -n 1 "$WORK/b.csv" | grep -qx "generation,evaluations,best_fitness,worst_fitness" ||
   fail "mode B should export a generation trace"

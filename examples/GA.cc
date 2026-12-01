@@ -57,6 +57,7 @@ struct CliOptions
   std::string mode;
   bool helpRequested = false;
   bool showSettings = false;
+  bool noRotation = false;
   bool seedProvided = false;
   unsigned int seed = 0;
   bool populationProvided = false;
@@ -603,7 +604,7 @@ void usage(std::ostream& out)
   out << "  U   Sudoku with the generic operators\n";
   out << "  C   Sudoku with constraint-aware operators\n";
   out << "  R   Symbolic regression: find a formula for a CSV of measurements (needs --data)\n\n";
-  out << "Every option except --show-settings and --help takes a value.\n\n";
+  out << "Every option except --no-rotation, --show-settings and --help takes a value.\n\n";
   out << "GA options (every mode):\n";
   out << "  --seed N          Fixed random seed; the same seed repeats the run exactly\n";
   out << "  --population N    Population size\n";
@@ -613,6 +614,10 @@ void usage(std::ostream& out)
   out << "  --selection S     Parent selection: roulette, random or tournament\n";
   out << "  --tournament N    Tournament size (implies --selection tournament)\n";
   out << "  --grid N          Mode T: cities are placed at coordinates 0 to N-1\n\n";
+  out << "Bin packing (mode B):\n";
+  out << "  --data P          Parts file: a 'sheet W H' line, then 'W H [COUNT]' per part type\n";
+  out << "                    (default: the built-in instance)\n";
+  out << "  --no-rotation     Do not rotate parts by 90 degrees\n\n";
   out << "Quadratic assignment (mode P):\n";
   out << "  --data P          Load a QAPLIB-format matrix file instead of generating a problem\n";
   out << "  --local-search N  Maximum swap probes per child (0 = plain GA, default)\n";
@@ -751,6 +756,11 @@ bool parseCliOptions(int argc, char* argv[], CliOptions& options)
     {
       options.helpRequested = true;
       return false;
+    }
+    if (arg == "--no-rotation")
+    {
+      options.noRotation = true;
+      continue;
     }
     if (arg == "--show-settings")
     {
@@ -1123,6 +1133,11 @@ int runGa(int argc, char *argv[])
     std::cerr << "QAP options apply only to mode P\n";
     return EXIT_FAILURE;
   }
+  if (cli.noRotation && cli.mode != "B" && cli.mode != "b")
+  {
+    std::cerr << "--no-rotation applies only to mode B\n";
+    return EXIT_FAILURE;
+  }
 
   switch (cli.mode[0])
   {
@@ -1197,14 +1212,16 @@ int runGa(int argc, char *argv[])
         Population population(applyOverrides(qap->recommendedSettings(), cli), *qap);
         printGaParameters(population.settings());
         const auto result = population.execute(shouldCaptureGenerations(cli));
-        const double bestCost = result.finalSummary.mostFit.front();
+        // Costs are exact integers (the problem bounds them below 2^53), so
+        // print them as integers rather than in double's default format.
+        const long long bestCost = static_cast<long long>(result.finalSummary.mostFit.front());
         std::cout << "QAP result:\n  best cost         : " << bestCost
                   << "\n  stop reason       : " << (result.solutionFound ? "target reached" :
                        result.stalled ? "no new candidates accepted" : "evaluation budget exhausted");
         if (qap->knownOptimum() >= 0)
           std::cout << "\n  proven optimum    : " << qap->knownOptimum()
                     << "\n  gap to optimum    : " << std::fixed << std::setprecision(2)
-                    << 100.0 * (bestCost - qap->knownOptimum()) / qap->knownOptimum()
+                    << 100.0 * static_cast<double>(bestCost - qap->knownOptimum()) / qap->knownOptimum()
                     << "%" << std::defaultfloat << std::setprecision(6);
         std::cout << "\n\n";
         std::cout << "QAP search work:\n  fitness calls     : " << qap->fitnessCalls()
@@ -1217,13 +1234,25 @@ int runGa(int argc, char *argv[])
         if (qap->knownOptimum() >= 0) extra << qap->knownOptimum(); else extra << "null";
         extra
               << ", \"local_swap_probes\": " << qap->localSearchProbes()
-              << ", \"fitness_calls\": " << qap->fitnessCalls() << " }";
+              << ", \"fitness_calls\": " << qap->fitnessCalls() << " }, \"qap_instance\": ";
+        qap->writeInstanceJson(extra);
         return reportRun(population, result, cli, extra.str());
       }
     case 'B':
     case 'b':
       {
-        BinPacking packing;
+        std::unique_ptr<BinPacking> problem;
+        if (cli.dataPath.empty())
+        {
+          problem.reset(new BinPacking(!cli.noRotation));
+        }
+        else
+        {
+          std::ifstream input(cli.dataPath);
+          if (!input) throw GAFatalException(__FILE__, __LINE__, "Cannot open parts file: " + cli.dataPath);
+          problem.reset(new BinPacking(BinPacking::read(input, cli.dataPath, !cli.noRotation)));
+        }
+        BinPacking& packing = *problem;
         packing.writeInput(std::cout);
         Population population(applyOverrides(packing.recommendedSettings(), cli), packing);
         return runPopulation(population, cli);

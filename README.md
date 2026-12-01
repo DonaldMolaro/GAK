@@ -145,7 +145,9 @@ exact reference tests, work accounting, benchmark inputs, and viewer.
 `B` evolves rectangle priorities and rotation choices for identical stock
 sheets. A deterministic decoder builds feasible guillotine layouts. The
 objective minimizes sheet count; reaching the area lower bound certifies that
-count as optimal. Export a run with
+count as optimal. The built-in instance has 22 parts and a three-sheet bound
+that random layouts miss; `--data` loads your own parts file and
+`--no-rotation` keeps parts upright. Export a run with
 `./GA B --seed 1 --report-json /tmp/packing.json` from `examples/`, then load
 the report into `examples/viewer.html`. See the
 [packing lab](examples/lab_packing.md) for the encoding, objective, and limits.
@@ -339,6 +341,8 @@ Current examples that do this include:
 - `Timetable`
 - `Sudoku`
 - `SudokuConstrained`
+- `BinPacking` (when the area lower bound is reached)
+- `QuadraticAssignment` (when a target cost is set)
 
 When a solution is found, the engine stops early and reports it in
 `Population::RunResult` (`solutionFound` and `stoppedEarly`). A run that
