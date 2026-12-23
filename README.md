@@ -405,3 +405,15 @@ Removed:
 - [docs/THESIS.md](docs/THESIS.md)
   Thesis-style paper: research questions, experiments and results on
   reproducibility, representation, symbolic regression and performance
+- [paper/paper.md](paper/paper.md)
+  Short software paper in the Journal of Open Source Software format
+
+## Contributing
+
+Bug reports, questions and pull requests are welcome. See
+[CONTRIBUTING.md](CONTRIBUTING.md) for how to report a problem and the
+reproducibility rules every change must follow.
+
+## License
+
+GAK is released under the [MIT License](LICENSE).
