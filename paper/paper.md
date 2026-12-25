@@ -45,9 +45,12 @@ is that runs cannot be checked across machines. The C++ standard fixes the
 output of `std::mt19937` [@matsumoto1998], but it leaves the algorithms of
 `std::uniform_int_distribution`, `std::uniform_real_distribution`,
 `std::bernoulli_distribution` and `std::shuffle` to each library
-implementation [@iso14882]. A seeded GA run on Linux (libstdc++) and the same
-run on macOS (libc++) therefore take different paths after the first random
-draw, and a reported result cannot be reproduced exactly on another machine.
+implementation [@iso14882, sec. rand.dist and alg.random.shuffle]. A seeded
+GA run on Linux (libstdc++) and the same run on macOS (libc++) can therefore
+diverge at the first call to a distribution, and a reported result cannot be
+reproduced exactly on another machine. Reproducibility is a recognized
+problem in evolutionary computation [@lopezibanez2021], and exact
+reproduction across platforms is its strictest form.
 Differences in floating-point contraction and unstable sorting cause the
 same problem even when the random numbers agree.
 
@@ -77,7 +80,7 @@ Mature GA and evolutionary computation frameworks exist in several
 languages: ECJ in Java [@luke2017], DEAP in Python [@fortin2012],
 ParadisEO [@cahon2004] and pagmo [@biscani2020] in C++, and Operon for
 symbolic regression in C++ [@burlacu2020]. GAlib [@wall1996] was a widely
-used small C++ GA library but is no longer maintained. These tools offer far
+used small C++ GA library, but its last release (2.4.7) dates from 2007. These tools offer far
 more algorithms than GAK, and GAK does not try to compete with them on
 breadth.
 
@@ -110,7 +113,7 @@ The main design choice is that a problem owns its representation. When the
 generic operators would break a constraint, the problem overrides them, and
 the engine does not change. The examples show this three ways. The traveling
 salesman and quadratic assignment problems override all three operators,
-with order crossover and swap mutation. The bin-packing example keeps the
+with order crossover [@davis1985] and swap mutation. The bin-packing example keeps the
 generic operators and moves the structure into a random-key decoder
 [@bean1994]. Sudoku uses row-preserving operators that never move a given
 digit.

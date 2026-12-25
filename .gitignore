@@ -24,3 +24,7 @@ coverage.txt
 # Only files directly in examples/ are ignored: examples/data/*.csv is tracked.
 /examples/*.json
 /examples/*.csv
+
+# Local paper builds and reference copies (the JOSS PDF is built in CI).
+/paper/out/
+/paper/paper.pdf
