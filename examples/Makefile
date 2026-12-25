@@ -1,4 +1,6 @@
 OUTPUT = GA
+# Smallest complete program using the library; the JOSS paper prints it.
+MINIMAL = onemax
 TEST_OUTPUT = example_tests
 CXX ?= c++
 CXXFLAGS ?= -O2 -g -std=c++14
@@ -33,16 +35,19 @@ SRCS = GA.cc spell.cc alpha.cc dome.cc ts.cc f6.cc nqueens.cc knapsack.cc latins
 OBJS = $(SRCS:.cc=.o)
 EXAMPLE_SRCS = spell.cc alpha.cc dome.cc ts.cc f6.cc nqueens.cc knapsack.cc latinsquare.cc sudoku.cc sudoku_constrained.cc graphcoloring.cc timetable.cc dataset.cc expression.cc regression.cc binpacking.cc qap.cc test_main.cc
 EXAMPLE_OBJS = $(EXAMPLE_SRCS:.cc=.o)
-DEPS = $(OBJS:.o=.d) $(EXAMPLE_OBJS:.o=.d)
+DEPS = $(OBJS:.o=.d) $(EXAMPLE_OBJS:.o=.d) $(MINIMAL).d
 
 .PHONY: all clean FORCE test run-tests coverage course-check cli-check experiment-check
 
-all: $(OUTPUT)
+all: $(OUTPUT) $(MINIMAL)
 
 test: $(TEST_OUTPUT) run-tests
 
 $(OUTPUT): $(OBJS) ../src/libga.a
 	$(CXX) $(LDFLAGS) -o $@ $(OBJS) $(LDLIBS)
+
+$(MINIMAL): $(MINIMAL).o ../src/libga.a
+	$(CXX) $(LDFLAGS) -o $@ $(MINIMAL).o $(LDLIBS)
 
 $(TEST_OUTPUT): $(EXAMPLE_OBJS) ../src/libga.a
 	$(CXX) $(LDFLAGS) -o $@ $(EXAMPLE_OBJS) $(LDLIBS)
@@ -67,7 +72,7 @@ run-tests: $(TEST_OUTPUT)
 course-check: $(OUTPUT)
 	./check_labs.sh
 
-cli-check: $(OUTPUT)
+cli-check: $(OUTPUT) $(MINIMAL)
 	./check_cli.sh
 
 experiment-check: $(OUTPUT)
@@ -80,6 +85,6 @@ coverage: $(TEST_OUTPUT)
 	$(LLVM_COV) show ./$(TEST_OUTPUT) -instr-profile=$(PROFDATA) > $(TEXT_REPORT)
 
 clean:
-	rm -f *~ *.o core *.d $(OUTPUT) $(TEST_OUTPUT) $(PROFRAW) $(PROFDATA) $(TEXT_REPORT) *.gcda *.gcno *.gcov
+	rm -f *~ *.o core *.d $(OUTPUT) $(MINIMAL) $(TEST_OUTPUT) $(PROFRAW) $(PROFDATA) $(TEXT_REPORT) *.gcda *.gcno *.gcov
 
 -include $(DEPS)
