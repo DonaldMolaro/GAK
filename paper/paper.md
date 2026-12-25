@@ -139,6 +139,61 @@ Engine line coverage is about 97%. Performance changes are accepted only if
 every seeded output stays byte-identical to the previous release. Under this
 rule, run times on the slowest examples fell by 7 to 16 times.
 
+# Example
+
+The program below is a complete GAK application. It evolves a 64-bit genome
+toward all ones (the OneMax problem). The problem class supplies the fitness
+function, a way to print a candidate, and an exact-solution test that ends
+the run early; everything else is the engine's. The settings choose
+tournament selection and replace half the population each generation.
+
+```cpp
+#include <iostream>
+#include "genetic.hh"
+
+// Maximize the number of 1 bits in a 64-bit genome.
+class OneMax : public PopulationProblem
+{
+public:
+   double evaluateFitness(const BaseString& genes) override
+   {
+      int ones = 0;
+      for (int i = 0; i < genes.length(); i++) ones += genes.valueAt(i);
+      return ones;
+   }
+   void printCandidate(const BaseString& genes, std::ostream& out) const override
+   {
+      genes.printBits(out);
+   }
+   bool hasReachedSolution(const Population&, const BaseString& genes,
+                           double fitness) const override
+   {
+      return fitness == genes.length();
+   }
+};
+
+int main()
+{
+   Population::Settings settings;
+   settings.chromosomeLength = 64;
+   settings.parentSelection = Population::ParentSelectionMode::Tournament;
+   settings.deletion = Population::DeletionMode::DeleteHalf;
+   settings.useFixedRandomSeed = true;   // same seed, same run, any platform
+   settings.randomSeed = 42;
+
+   OneMax problem;
+   Population population(settings, problem);
+   Population::RunResult result = population.execute();
+   std::cout << "best " << result.finalSummary.mostFit.front()
+             << " after " << result.evaluations << " evaluations\n";
+}
+```
+
+It prints `best 64 after 2150 evaluations` under both GCC with libstdc++ and
+Clang with libc++. The program is `examples/onemax.cc` in the repository,
+and the test suite checks that exact line on Linux and macOS, so the listing
+cannot drift from the library.
+
 # Research impact statement
 
 <!-- TODO: JOSS requires realized impact or credible near-term significance,

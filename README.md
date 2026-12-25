@@ -353,6 +353,8 @@ sets `stalled` instead.
 
 If you want to understand the project by reading a few files instead of everything:
 
+0. [examples/onemax.cc](examples/onemax.cc): the smallest complete program,
+   about 40 lines. Build it with `make examples` and run `examples/onemax`.
 1. [src/population.hh](src/population.hh)
 2. [src/population.cc](src/population.cc)
 3. [examples/GA.cc](examples/GA.cc)

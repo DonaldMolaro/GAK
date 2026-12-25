@@ -231,6 +231,12 @@ $GA R --data data/sine_trend.csv $QUICK --restarts 2 > "$WORK/second.txt" 2>&1
 checks=$((checks + 1))
 cmp -s "$WORK/first.txt" "$WORK/second.txt" || fail "a fixed seed should reproduce a mode R run exactly"
 
+# --- the minimal example printed in the JOSS paper ---------------------------
+
+# The exact line pins the seeded run, so CI on Linux (libstdc++) and macOS
+# (libc++) also checks that it is the same on both standard libraries.
+expect 0 "best 64 after 2150 evaluations" "onemax example solves its problem reproducibly" -- ./onemax
+
 if [ "$failures" -ne 0 ]; then
   echo "$failures of $checks CLI checks failed" >&2
   exit 1
